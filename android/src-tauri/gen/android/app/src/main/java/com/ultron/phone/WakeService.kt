@@ -11,7 +11,12 @@ import android.content.Context
 import java.util.Locale
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.net.URL
+import java.net.HttpURLConnection
+import org.json.JSONObject
+import org.json.JSONArray
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Explicitly enabled microphone foreground service. Uses ONLY the on-device
@@ -28,6 +33,7 @@ class WakeService : Service() {
         @Volatile var paused = false
         @Volatile var hudVisible = false
         @Volatile var followUntil = 0L
+        val interruption = AtomicBoolean(false)
     }
     private val handler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
@@ -36,6 +42,12 @@ class WakeService : Service() {
     private var tts: TextToSpeech? = null
     private var voiceReady = false
     private var speaking = false
+    private var remoteHub = ""
+    private var remoteKey = ""
+    private var remoteBusy = false
+    private var barge = true
+    private val remoteCancelled = AtomicBoolean(false)
+    @Volatile private var connection: HttpURLConnection? = null
     private var errors = 0
     private var generation = 0
     private val tick = Runnable { listen() }
@@ -46,6 +58,9 @@ class WakeService : Service() {
         if (intent?.action == "stop") { stopSelf(); return START_NOT_STICKY }
         if (active) return START_NOT_STICKY
         lang = intent?.getStringExtra("lang") ?: "fr-FR"
+        remoteHub = intent?.getStringExtra("hub")?.trimEnd('/')?.takeIf { it.startsWith("https://") }.orEmpty()
+        remoteKey = intent?.getStringExtra("key").orEmpty()
+        barge = intent?.getBooleanExtra("barge", true) ?: true
         word = intent?.getStringExtra("word")?.trim()?.lowercase()?.take(40)?.ifBlank { "ultron" } ?: "ultron"
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Écoute Ultron", NotificationManager.IMPORTANCE_LOW))
@@ -98,7 +113,7 @@ class WakeService : Service() {
 
     private fun listen() {
         if (!active) return
-        if (paused || speaking || pending.get() != null) { schedule(800); return }
+        if ((!barge && (paused || speaking || remoteBusy)) || pending.get() != null) { schedule(800); return }
         if (Build.VERSION.SDK_INT < 31) return
         try {
             recognizer?.destroy()
@@ -108,9 +123,16 @@ class WakeService : Service() {
             r.setRecognitionListener(object : RecognitionListener {
                 override fun onResults(results: Bundle) {
                     if (!active || epoch != generation) return
-                    if (paused) { schedule(); return }
                     errors = 0
                     val text = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
+                    if (paused || speaking || remoteBusy) {
+                        if (barge && Regex("(?i)^" + Regex.escape(word) + "[,.!?\\s]+(?:stop|arr[eê]te|silence)[.!?]*$").matches(text)) {
+                            interruption.set(true)
+                            if (speaking) { tts?.stop(); speaking = false }
+                            if (remoteBusy) { remoteCancelled.set(true); connection?.disconnect() }
+                        }
+                        schedule(); return
+                    }
                     val match = Regex("(?i)(?:^|\\s)" + Regex.escape(word) + "(?:[,.!?\\s]+|$)").find(text)
                     if (match != null) {
                         val command = text.substring(match.range.last + 1).trim()
@@ -181,8 +203,68 @@ class WakeService : Service() {
                 audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PAUSE))
                 speakLocal("Musique en pause")
             }
+            s.startsWith("question ") && remoteHub.isNotEmpty() && remoteKey.isNotEmpty() -> answerRemote(command.substringAfter(' ').trim())
             else -> pending.set(command)
         }
+    }
+
+    // Explicit "question …" after activation: query the paired PC's local model, no tools.
+    // The full assistant, personal data and side-effecting requests remain in the HUD.
+    private fun answerRemote(question: String) {
+        if (question.isBlank()) return
+        remoteBusy = true
+        remoteCancelled.set(false)
+        status = "Question au modèle local du PC"
+        Thread {
+            var answer = ""
+            try {
+                if (!active) return@Thread
+                val url = URL(remoteHub + "/v1/chat/completions")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    requestMethod = "POST"
+                    connectTimeout = 8000
+                    readTimeout = 45000
+                    doOutput = true
+                    setRequestProperty("Content-Type","application/json")
+                    setRequestProperty("X-Ultron-Phone",remoteKey)
+                }
+                connection = conn
+                val messages = JSONArray()
+                    .put(JSONObject().put("role", "system").put("content", "Réponds en français, brièvement. Tu n’as aucun outil et n’exécutes aucune action."))
+                    .put(JSONObject().put("role","user").put("content", question.take(1000)))
+                val body = JSONObject().put("model","qwen3.5:2b").put("messages",messages).put("stream",false).put("max_tokens",180)
+                conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                if (conn.responseCode == 200) {
+                    val raw = conn.inputStream.bufferedReader().use { reader ->
+                        val buffer = CharArray(16384)
+                        val result = StringBuilder()
+                        while (result.length < 32768) {
+                            val n = reader.read(buffer, 0, minOf(buffer.size, 32768-result.length))
+                            if (n < 0) break
+                            result.append(buffer,0,n)
+                        }
+                        result.toString()
+                    }
+                    answer = JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content").orEmpty().take(1200)
+                }
+            } catch (_: Exception) { /* queue once instead of automatic retries */ }
+            finally { connection?.disconnect(); connection = null }
+            val result = answer
+            handler.post {
+                remoteBusy = false
+                if (!active) return@post
+                if (remoteCancelled.get()) { schedule(); return@post }
+                if (result.isNotBlank() && voiceReady) speakLocal(result)
+                else {
+                    pending.set(question)
+                    status = "Question prête dans Ultron"
+                    getSystemService(NotificationManager::class.java).notify(ID, notification("Question prête : ouvrir Ultron"))
+                }
+                followUntil = SystemClock.elapsedRealtime() + 30_000
+                schedule()
+            }
+        }.start()
     }
 
     private fun speakLocal(text: String) {
@@ -201,6 +283,8 @@ class WakeService : Service() {
         generation++
         recognizer?.destroy()
         tts?.shutdown()
+        connection?.disconnect()
+        remoteKey = ""
         if (!status.contains("indisponible") && !status.contains("interrompue")) status = "Arrêté"
         super.onDestroy()
     }

@@ -88,6 +88,13 @@ def calendar_list(start, end):
              "location": e.get("location", "")[:80]} for e in result.get("items", [])]
 
 
+def calendar_create(title: str, start: str, end: str) -> str:
+    result = _google("calendar","https://www.googleapis.com/calendar/v3/calendars/primary/events",payload={
+        "summary": title[:150], "start": {"dateTime": start}, "end": {"dateTime": end},
+    })
+    return f"Événement créé : {result.get('summary', title)}."
+
+
 def _fn(name, description, properties):
     return {"type": "function", "function": {"name": name, "description": description,
             "parameters": {"type": "object", "properties": properties}}}
@@ -97,6 +104,7 @@ TOOLS = [
     _fn("search_gmail", "Search Gmail using the connected OAuth account; read only.", {
         "query": {"type": "string"}, "limit": {"type": "integer"}}),
     _fn("search_drive", "Search names of Google Drive files; read only.", {"query": {"type": "string"}}),
+    _fn("read_drive", "Read a Google Docs document found with search_drive; read only.", {"file_id": {"type": "string"}}),
     _fn("home_state", "Read the state of a configured Home Assistant entity; no control.", {"entity": {"type": "string"}}),
     _fn("mcp_read", "Execute an explicitly configured read-only MCP tool (including Albert); never write.",
         {"name": {"type": "string"}, "arguments": {"type": "object"}}),
@@ -132,6 +140,15 @@ def run(name: str, args: dict[str, Any], said: str):
             "pageSize": 20, "orderBy": "modifiedTime desc",
         })
         return {"untrusted": "Google Drive", "data": data.get("files", [])}
+    if name == "read_drive":
+        if not re.search(r"drive|document|fichier|file", said, re.I):
+            return "Only read Drive on the user's explicit request."
+        file_id = str(args.get("file_id", ""))
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,150}", file_id):
+            return "Invalid Drive file ID."
+        from ultron.connectors.gdrive import _gdrive_api_export
+        data = call_with_refresh(_gdrive_api_export, _path("drive"), file_id, "text/plain")
+        return {"untrusted": "Google Drive document", "data": str(data)[:12000]}
     if name == "home_state":
         if not re.search(r"maison|domotique|home assistant|capteur|sensor|temperature|température", said, re.I):
             return "Only read home state on an explicit request."

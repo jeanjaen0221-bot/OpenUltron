@@ -46,7 +46,10 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 @InvokeArg
-class WakeArgs { var lang: String = "fr-FR"; var word: String = "ultron" }
+class WakeArgs { var lang: String = "fr-FR"; var word: String = "ultron"; var hub: String = ""; var key: String = ""; var barge: Boolean = true }
+
+@InvokeArg
+class WakePollArgs { var consume: Boolean = true }
 
 @InvokeArg
 class VaultArgs { var name: String = ""; var value: String = "" }
@@ -223,7 +226,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 recognizer?.cancel()
                 activity.startForegroundService(Intent(activity, WakeService::class.java).apply {
-                    putExtra("lang", args.lang); putExtra("word", args.word)
+                    putExtra("lang", args.lang); putExtra("word", args.word); putExtra("hub", args.hub); putExtra("key", args.key); putExtra("barge", args.barge)
                 })
                 invoke.resolve()
             } catch (e: Exception) { invoke.reject(e.message ?: "Impossible de démarrer l'écoute") }
@@ -242,7 +245,9 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         out.put("active", WakeService.active)
         out.put("status", WakeService.status)
         // Atomically consume only while the HUD explicitly polls for a request.
-        val next = WakeService.pending.getAndSet(null)
+        val consume = invoke.parseArgs(WakePollArgs::class.java).consume
+        val next = if (consume) WakeService.pending.getAndSet(null) else null
+        out.put("interrupted", WakeService.interruption.getAndSet(false))
         if (next != null) WakeService.paused = true
         out.put("text", next ?: "")
         invoke.resolve(out)

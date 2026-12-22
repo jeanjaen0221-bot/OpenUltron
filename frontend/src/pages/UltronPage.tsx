@@ -273,6 +273,7 @@ export function UltronPage() {
   const [wakeStatus, setWakeStatus] = useState('Arrêté');
   const wakeRef = useRef(false);
   const [paidLimit, setPaidLimit] = useState(() => localStorage.getItem('ultron.phone.paidDailyLimit') ?? '10');
+  const [wakeRemote, setWakeRemote] = useState(() => localStorage.getItem('ultron.wakeRemote') === 'true');
   const [wakeName, setWakeName] = useState(() => localStorage.getItem('ultron.wakeName') || 'Ultron');
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const settingsRef = useRef(settings);
@@ -1320,10 +1321,12 @@ export function UltronPage() {
     if (!onPhone()) return;
     let busy = false;
     const poll = async () => {
-      if (busy || document.hidden || !['idle','listening'].includes(phaseRef.current)) return;
+      if (busy || document.hidden) return;
       busy = true;
       try {
-        const d = await wakePoll();
+        const consume = ['idle','listening'].includes(phaseRef.current);
+        const d = await wakePoll(consume);
+        if (d.interrupted && !consume) { interrupt(); resume(); return; }
         wakeRef.current = d.active;
         setWakeActive(d.active);
         setWakeStatus(d.status);
@@ -1331,7 +1334,7 @@ export function UltronPage() {
           phoneEarsRef.current = false;
           // Treat as spoken; the PC's owner-verification policy still applies.
           const verification = await checkNoAudio();
-          if (verification.owner) await respond(d.text, true);
+          if (verification.owner) void respond(d.text, true);
           else { setLog(l => [...l, { role: 'system', text: 'Commande vocale non vérifiée.' }]); await wakeResume(); }
         }
       } catch { /* older native build */ }
@@ -1339,7 +1342,7 @@ export function UltronPage() {
     };
     const id = setInterval(() => void poll(), 750);
     return () => clearInterval(id);
-  }, [respond]);
+  }, [respond, interrupt, resume]);
   const toggleWake = async () => {
     try {
       if (wakeRef.current) {
@@ -1347,7 +1350,9 @@ export function UltronPage() {
       }
       phoneEarsRef.current = false;
       stopNative();
-      await wakeStart(settings.lang, wakeName);
+      const l = loadLink();
+      const remote = wakeRemote && vaultReady() && !l.standalone && l.address.startsWith('https://');
+      await wakeStart(settings.lang, wakeName, remote ? l.address : '', remote ? l.key : '', settings.bargeIn);
       wakeRef.current = true;
       setWakeActive(true);
       setWakeStatus('Démarrage…');
@@ -2242,6 +2247,8 @@ export function UltronPage() {
             {onPhone() && <fieldset>
               <legend>Écoute permanente hors ligne</legend>
               <label>Mot d’activation<input value={wakeName} disabled={wakeActive} maxLength={40} onChange={e => { setWakeName(e.target.value); localStorage.setItem('ultron.wakeName', e.target.value); }} /></label>
+              <label className="jv-check"><input type="checkbox" checked={settings.bargeIn} disabled={wakeActive} onChange={e => update({bargeIn:e.target.checked})} /> Interrompre en disant le mot d’activation puis « stop » (casque recommandé).</label>
+              <label className="jv-check"><input type="checkbox" checked={wakeRemote} disabled={wakeActive} onChange={e => { setWakeRemote(e.target.checked); localStorage.setItem('ultron.wakeRemote', String(e.target.checked)); }} /> Questions IA écran verrouillé via le PC lié (HTTPS, modèle local, sans outils).</label>
               <button className="jv-reset" type="button" onClick={() => void toggleWake()}>{wakeActive ? 'Arrêter l’écoute permanente' : 'Activer l’écoute permanente'}</button>
               <p className="jv-hint">{wakeStatus}. Le microphone reste actif avec notification. Heure, batterie, volume et pause média fonctionnent localement ; les autres commandes reçues écran verrouillé attendent la réouverture d’Ultron. Android doit disposer de la reconnaissance vocale locale.</p>
               <p className="jv-hint">Commandes locales : ouvre Gmail, appelle 047…, prépare un SMS, règle le volume à 50 %, alarme à 7 h 30, ouvre contacts.</p>

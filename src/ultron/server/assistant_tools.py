@@ -703,7 +703,13 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         start = _parse_when(args.get("start"), None)
         if not title or start is None:
             return "I need a title and a start time (local 'YYYY-MM-DD HH:MM')."
-        end = start + timedelta(minutes=int(args.get("minutes") or 60))
+        end = start + timedelta(minutes=max(1, min(int(args.get("minutes") or 60), 1440)))
+        from ultron.server import connected_tools
+        if connected_tools.connected("calendar"):
+            if not _asked(said, r"\b(add|create|schedule|book|ajoute|crée|cree|planifie|programme|réserve|reserve)\b"):
+                return "Only prepare a calendar event the user explicitly requested."
+            return {"confirm": f"Créer {title} le {_nice(start)}, jusqu'à {_nice(end)} ?", "action": "calendar_create",
+                    "args": {"title": title, "start": start.astimezone().isoformat(), "end": end.astimezone().isoformat()}}
         fmt = "%Y%m%dT%H%M%S"
         url = (
             "https://calendar.google.com/calendar/render?action=TEMPLATE"
@@ -877,6 +883,9 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
 def execute(action: str, args: dict[str, Any]) -> str:
     """Run an action the user approved."""
+    if action == "calendar_create":
+        from ultron.server import connected_tools
+        return connected_tools.calendar_create(args["title"], args["start"], args["end"])
     if action == "open_file":
         open_path(args["path"])  # approved by the user
         return f"Opened {Path(args['path']).name}."

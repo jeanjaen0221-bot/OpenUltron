@@ -1,10 +1,10 @@
 import { vaultReady, vaultValue, saveVault } from './phoneVault';
 import { invoke } from '@tauri-apps/api/core';
 
-export type WakeState = { active: boolean; status: string; text: string };
-export const wakeStart = (lang: string, word: string) => invoke('plugin:ultronvoice|wakestart', { lang, word });
+export type WakeState = { active: boolean; status: string; text: string; interrupted: boolean };
+export const wakeStart = (lang: string, word: string, hub = '', key = '', barge = true) => invoke('plugin:ultronvoice|wakestart', { lang, word, hub, key, barge });
 export const wakeStop = () => invoke('plugin:ultronvoice|wakestop');
-export const wakePoll = () => invoke<WakeState>('plugin:ultronvoice|wakepoll');
+export const wakePoll = (consume = true) => invoke<WakeState>('plugin:ultronvoice|wakepoll', { consume });
 export const wakeResume = () => invoke('plugin:ultronvoice|wakeresume');
 export const wakePause = () => invoke('plugin:ultronvoice|wakepause');
 
