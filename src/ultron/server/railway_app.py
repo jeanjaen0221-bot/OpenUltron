@@ -49,7 +49,7 @@ with db() as c:
         CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, count INTEGER);
     """)
 
-connectors.init(db)
+connectors.init(db, INFERENCE, lambda: reserve())
 
 app = FastAPI(title="OpenUltron Cloud", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -70,7 +70,7 @@ async def protect(request: Request, call_next):
     response.headers["Cache-Control"] = "no-store"
     return response
 
-app.add_middleware(CORSMiddleware, allow_origins=["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"], allow_methods=["GET", "POST"], allow_headers=["X-Ultron-Phone", "Content-Type", "Authorization"])
+app.add_middleware(CORSMiddleware, allow_origins=["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"], allow_methods=["GET", "POST"], allow_headers=["*"])
 
 class Line(BaseModel):
     id: str = Field(max_length=128)
