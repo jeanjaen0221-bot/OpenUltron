@@ -10,6 +10,7 @@ RUN mkdir -p "$OLLAMA_MODELS" && (ollama serve >/tmp/ollama-build.log 2>&1 & pid
 COPY deploy/railway/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY src/ultron/server/railway_app.py /app/railway_app.py
+COPY src/ultron/server/railway_connectors.py /app/railway_connectors.py
 COPY deploy/railway/start.sh /app/start.sh
 COPY deploy/railway/warmup.py /app/warmup.py
 ENTRYPOINT ["tini", "--"]

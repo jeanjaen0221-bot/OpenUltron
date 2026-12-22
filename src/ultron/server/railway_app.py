@@ -17,6 +17,7 @@ from fastapi import FastAPI, Request, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse, StreamingResponse, JSONResponse
 from pydantic import BaseModel, Field
+import railway_connectors as connectors
 
 KEY = os.environ.get("ULTRON_PHONE_KEY", "")
 if len(KEY) < 32:
@@ -48,11 +49,13 @@ with db() as c:
         CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY, count INTEGER);
     """)
 
+connectors.init(db)
+
 app = FastAPI(title="OpenUltron Cloud", docs_url=None, redoc_url=None, openapi_url=None)
 
 @app.middleware("http")
 async def protect(request: Request, call_next):
-    if request.url.path != "/health":
+    if request.url.path not in {"/health", "/oauth/google/callback"}:
         token = request.headers.get("x-ultron-phone", "")
         if not secrets.compare_digest(token.encode(), KEY.encode()):
             return JSONResponse({"detail": "Téléphone non associé"}, status_code=403)
@@ -109,6 +112,21 @@ def phone():
 @app.get("/v1/ultron/phone/keys")
 def keys():
     return {}
+
+@app.get("/v1/ultron/connectors")
+def connector_status():
+    return connectors.status()
+
+@app.get("/v1/ultron/connectors/google/{service}")
+def google_connect(service: str):
+    url = connectors.authorization(service)
+    if not url:
+        raise HTTPException(503, "Configure les identifiants OAuth Google dans Railway")
+    return {"authorization_url": url}
+
+@app.get("/oauth/google/callback")
+def google_callback(state: str = "", code: str = "", error: str = ""):
+    return connectors.callback(state, code, error)
 
 @app.get("/v1/ultron/history")
 def history(limit: int = Query(30, ge=1, le=400)):
@@ -167,7 +185,7 @@ def local_reply(body: Chat):
         with db() as c:
             rows = c.execute("SELECT id,text FROM notes ORDER BY id DESC LIMIT 20").fetchall()
         return "\n".join(f"{r['id']}. {r['text']}" for r in rows) or "Tu n'as pas encore de note."
-    return None
+    return connectors.route(last, TZ)
 
 def payload(body: Chat, stream: bool):
     if body.image:
