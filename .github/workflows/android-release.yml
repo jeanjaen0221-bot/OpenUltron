@@ -1,0 +1,112 @@
+name: Android Release (signed)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK and NDK
+        shell: bash
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" "platform-tools" "platforms;android-36" "ndk;27.2.12479018"
+          java -version
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: |
+          npm install --global npm@11.19.0
+          node --version
+          npm --version
+          npm ci
+
+      - name: Test Android command parser
+        working-directory: frontend
+        run: npm test -- src/lib/androidTools.test.ts
+
+      - name: Build shared frontend
+        working-directory: frontend
+        run: npm run build:tauri
+
+      - name: Build signed Android release (APK and AAB)
+        working-directory: android
+        shell: bash
+        env:
+          ULTRON_KEYSTORE_B64: ${{ secrets.ULTRON_KEYSTORE_B64 }}
+          ULTRON_SIGNING_STORE_PASSWORD: ${{ secrets.ULTRON_SIGNING_STORE_PASSWORD }}
+          ULTRON_SIGNING_KEY_ALIAS: ${{ secrets.ULTRON_SIGNING_KEY_ALIAS }}
+          ULTRON_SIGNING_KEY_PASSWORD: ${{ secrets.ULTRON_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$ULTRON_KEYSTORE_B64" || -z "$ULTRON_SIGNING_STORE_PASSWORD" || -z "$ULTRON_SIGNING_KEY_ALIAS" || -z "$ULTRON_SIGNING_KEY_PASSWORD" ]]; then
+            echo "::error::Release signing secrets are missing. See android/RELEASE.md."
+            exit 1
+          fi
+          umask 077
+          export ULTRON_SIGNING_KEYSTORE="$RUNNER_TEMP/ultron-release.jks"
+          trap 'rm -f "$ULTRON_SIGNING_KEYSTORE"' EXIT
+          printf '%s' "$ULTRON_KEYSTORE_B64" | base64 --decode > "$ULTRON_SIGNING_KEYSTORE"
+          chmod +x src-tauri/gen/android/gradlew
+          ../frontend/node_modules/.bin/tauri android build --apk --aab --target aarch64
+
+      - name: Verify release signatures and collect artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          out=android/src-tauri/gen/android/app/build/outputs
+          mapfile -t apks < <(find "$out/apk" -type f -name '*.apk' ! -name '*unsigned*')
+          mapfile -t bundles < <(find "$out/bundle" -type f -name '*.aab')
+          test "${#apks[@]}" -eq 1
+          test "${#bundles[@]}" -eq 1
+          signer="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          test -x "$signer"
+          "$signer" verify --verbose --print-certs "${apks[0]}"
+          jarsigner -verify "${bundles[0]}"
+          cp "${apks[0]}" artifacts/OpenUltron-android-arm64-release.apk
+          cp "${bundles[0]}" artifacts/OpenUltron-android-arm64-release.aab
+          cd artifacts
+          sha256sum *.apk *.aab > SHA256SUMS.txt
+
+      - name: Upload signed Android release
+        uses: actions/upload-artifact@v7
+        with:
+          name: OpenUltron-android-arm64-release
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 30

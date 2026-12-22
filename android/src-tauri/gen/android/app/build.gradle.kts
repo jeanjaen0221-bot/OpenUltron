@@ -14,6 +14,12 @@ val tauriProperties = Properties().apply {
     }
 }
 
+val signingPath = System.getenv("ULTRON_SIGNING_KEYSTORE")
+val signingStorePassword = System.getenv("ULTRON_SIGNING_STORE_PASSWORD")
+val signingAlias = System.getenv("ULTRON_SIGNING_KEY_ALIAS")
+val signingKeyPassword = System.getenv("ULTRON_SIGNING_KEY_PASSWORD")
+val releaseSigningReady = listOf(signingPath, signingStorePassword, signingAlias, signingKeyPassword).all { !it.isNullOrBlank() }
+
 android {
     compileSdk = 36
     namespace = "com.ultron.phone"
@@ -24,6 +30,16 @@ android {
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+    }
+    signingConfigs {
+        if (releaseSigningReady) {
+            create("ultronRelease") {
+                storeFile = file(signingPath!!)
+                storePassword = signingStorePassword
+                keyAlias = signingAlias
+                keyPassword = signingKeyPassword
+            }
+        }
     }
     buildTypes {
         getByName("debug") {
@@ -39,6 +55,9 @@ android {
             }
         }
         getByName("release") {
+            if (releaseSigningReady) signingConfig = signingConfigs.getByName("ultronRelease")
+            isDebuggable = false
+            isJniDebuggable = false
             optimization {
                enable = true
             }
