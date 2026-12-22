@@ -45,7 +45,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           test -x "$sdkmanager"
-          "$sdkmanager" "platform-tools" "platforms;android-37" "ndk;27.2.12479018"
+          "$sdkmanager" "platform-tools" "platforms;android-36" "ndk;27.2.12479018"
           java -version
 
       - name: Set up Rust
