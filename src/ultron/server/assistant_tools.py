@@ -618,7 +618,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         fact = re.sub(r"\s+", " ", str(args.get("fact", ""))).strip()[:300]
         if not _asked(
             said,
-            r"\b(remember|don'?t forget|note (that|down)|keep in mind|yaad rakh|save (this|that))\b",
+            r"\b(remember|don'?t forget|note (that|down)|keep in mind|yaad rakh|save (this|that)|souviens[- ]toi|retiens|mémorise|memorise)\b",
         ):
             return "Only save memories when the user explicitly asks you to remember something."
         if not fact:

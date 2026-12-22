@@ -1,3 +1,4 @@
+import { vaultReady, vaultValue, saveVault } from './phoneVault';
 import { invoke } from '@tauri-apps/api/core';
 
 export type WakeState = { active: boolean; status: string; text: string };
@@ -12,6 +13,9 @@ export function deviceCommand(raw: string): DeviceCommand | null {
   const text = raw.trim().replace(/[.!?]+$/, '').trim();
   const s = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const cmd = (action: string, value = '') => ({action, value});
+  if (/^(?:quelle heure est.il|quelle heure est.il maintenant|donne moi l.heure|l.heure)$/.test(s)) return cmd('time');
+  if (/^(?:niveau de batterie|batterie|combien de batterie)$/.test(s)) return cmd('battery');
+  if (/^ouvre (?:mon |l.|le )?(?:agenda|calendrier)$/.test(s)) return cmd('calendarView');
   if (/^(?:lis|affiche|montre) (?:mes |les )?notifications$/.test(s)) return cmd('notifications');
   if (/^autorise (?:les )?notifications$/.test(s)) return cmd('notificationSettings');
   if (/^(?:reprends|lance|joue) (?:la )?musique$/.test(s)) return cmd('play');
@@ -26,6 +30,10 @@ export function deviceCommand(raw: string): DeviceCommand | null {
   if (m) return cmd('dial', m[1]);
   m = s.match(/^(?:sms|prepare un sms|ecris un sms) (?:a )?(\+?[\d ().-]{3,30})$/);
   if (m) return cmd('sms', m[1]);
+  if (/^(?:appelle|compose) [\p{L} '-]{2,60}$/u.test(s)) return cmd('dialContact', text.replace(/^(?:appelle|compose)\s+/i,''));
+  if (/^(?:sms|prepare un sms|ecris un sms) (?:a )?[\p{L} '-]{2,60}$/u.test(s)) return cmd('smsContact', text.replace(/^(?:sms|prépare un sms|écris un sms)\s+(?:à\s+)?/i,''));
+  const reminder = s.match(/^rappelle.moi (.+) a (\d{1,2})\s*(?:h|:)\s*(\d{2})?$/);
+  if (reminder && +reminder[2] < 24 && +(reminder[3] || 0) < 60) return cmd('alarm', reminder[2] + ':' + (reminder[3] || '00') + '|' + text.slice(12).replace(/\s+à\s+\d{1,2}\s*(?:h|:)\s*\d{0,2}$/i, ''));
   m = s.match(/^(?:alarme|reveil|mets une alarme|programme une alarme) (?:a )?(\d{1,2})\s*(?:h|:)\s*(\d{2})?$/);
   if (m && +m[1] < 24 && +(m[2] || 0) < 60) return cmd('alarm', m[1] + ':' + (m[2] || '00'));
   if (/^(?:ouvre|lance) (?:gmail|mes mails|mon mail)$/.test(s)) return cmd('app', 'Gmail');
@@ -43,4 +51,22 @@ export function deviceCommand(raw: string): DeviceCommand | null {
 export async function runDevice(command: DeviceCommand): Promise<string> {
   const result = await invoke<{ text: string }>('plugin:ultronvoice|device', command);
   return result.text;
+}
+
+// Explicit, local-only notes. Do not copy secrets into model context.
+export function localMemory(raw: string): string | null {
+  const match = raw.trim().match(/^(?:souviens[- ]toi que|retiens que|memorise que|mémorise que) (.+)$/i);
+  const recall = /^(?:que sais-tu de moi|lis mes souvenirs|rappelle mes souvenirs)[?.!]*$/i.test(raw.trim());
+  const clear = /^(?:efface|oublie) (?:tous )?mes souvenirs[.!]*$/i.test(raw.trim());
+  if (!match && !recall && !clear) return null;
+  const key = 'ultron.phone.memory';
+  let notes: string[] = [];
+  try { notes = JSON.parse((vaultReady() ? vaultValue('memory') : localStorage.getItem(key)) || '[]'); } catch { /* empty */ }
+  if (clear) { if (vaultReady()) saveVault('memory','[]'); localStorage.removeItem(key); return 'Mémoire locale effacée.'; }
+  if (recall) return notes.length ? notes.join(' ; ') : 'Aucun souvenir local.';
+  const note = match![1].trim().slice(0, 300);
+  if (/mot de passe|password|token|clé api|code pin|code secret/i.test(note)) return 'Je ne conserve pas les secrets dans la mémoire de conversation.';
+  const value = JSON.stringify([...new Set([...notes, note])].slice(-100));
+  if (vaultReady()) saveVault('memory',value); else localStorage.setItem(key,value);
+  return 'Souvenir enregistré sur ce téléphone.';
 }

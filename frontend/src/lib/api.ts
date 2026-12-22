@@ -1,3 +1,4 @@
+import { secureLink } from './phoneVault';
 import type { ModelInfo, SavingsData, ServerInfo } from '../types';
 import { serializeToolCallArguments } from './tool-call';
 import { timeZoneHeaders } from './timezone';
@@ -111,7 +112,7 @@ export const authHeaders = (
   if (owner) h['X-Ultron-Owner'] = owner;
   // Phone link (Android app only): lets the paired phone reach the PC (lib/phone.ts).
   try {
-    const phone = JSON.parse(localStorage.getItem('ultron.phone') || '{}').key;
+    const phone = secureLink(JSON.parse(localStorage.getItem('ultron.phone') || '{}')).key as string | undefined;
     if (phone) h['X-Ultron-Phone'] = phone;
   } catch {
     /* no link saved */

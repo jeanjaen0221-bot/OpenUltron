@@ -8,7 +8,7 @@ fn main() {
     };
     tauri_build::try_build(
         tauri_build::Attributes::new()
-            .plugin("ultronvoice", plugin(&["listen", "speak", "stop", "qr", "wakestart", "wakestop", "wakepoll", "wakeresume", "wakepause", "device"]))
+            .plugin("ultronvoice", plugin(&["listen", "speak", "stop", "qr", "wakestart", "wakestop", "wakepoll", "wakeresume", "wakepause", "device", "vaultread", "vaultwrite"]))
             .plugin(
                 "ultronbrain",
                 plugin(&[

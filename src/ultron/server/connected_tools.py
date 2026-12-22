@@ -100,14 +100,16 @@ TOOLS = [
     _fn("home_state", "Read the state of a configured Home Assistant entity; no control.", {"entity": {"type": "string"}}),
     _fn("mcp_read", "Execute an explicitly configured read-only MCP tool (including Albert); never write.",
         {"name": {"type": "string"}, "arguments": {"type": "object"}}),
-    _fn("mcp_list", "List configured read-only MCP tools.", {}),
+    _fn("mcp_list", "List configured MCP tools.", {}),
+    _fn("mcp_prepare", "Prepare an explicitly allowlisted MCP write action. Requires user's next confirmation before execution.", {"name": {"type": "string"}, "arguments": {"type": "object"}}),
+    _fn("home_prepare", "Prepare a Home Assistant light/switch on/off action. Requires user's next confirmation.", {"entity": {"type": "string"}, "operation": {"type": "string","enum":["turn_on","turn_off"]}}),
 ]
 NAMES = {t["function"]["name"] for t in TOOLS}
 
 
-def _mcp():
+def _mcp(write: bool = False):
     from ultron.mcp.loader import load_mcp_tools_from_config
-    names = {x.strip() for x in os.environ.get("ULTRON_VOICE_MCP_READ_ONLY", "").split(",") if x.strip()}
+    names = {x.strip() for x in os.environ.get("ULTRON_VOICE_MCP_WRITE" if write else "ULTRON_VOICE_MCP_READ_ONLY", "").split(",") if x.strip()}
     if not names:
         return [], []
     servers = os.environ.get("ULTRON_VOICE_MCP_SERVERS", "")
@@ -144,6 +146,28 @@ def run(name: str, args: dict[str, Any], said: str):
         res.raise_for_status()
         state = res.json()
         return {"untrusted": "Home Assistant", "data": {"entity": entity, "state": state.get("state")}}
+    if name == "home_prepare":
+        if os.environ.get("ULTRON_HOME_ASSISTANT_CONTROL") != "1":
+            return "Home Assistant control is disabled on the server."
+        if not re.search(r"allume|éteins|eteins|active|désactive|turn (on|off)", said, re.I):
+            return "Only prepare a home action explicitly requested by the user."
+        entity = str(args.get("entity", ""))
+        operation = str(args.get("operation", ""))
+        if not re.fullmatch(r"(light|switch)\.[a-z0-9_]+", entity) or operation not in {"turn_on","turn_off"}:
+            return "Only lights and switches can be controlled."
+        return {"confirm": f"Confirmer {operation} pour {entity} ?", "action": "home_write", "args": {"entity": entity, "operation": operation}}
+    if name == "mcp_prepare":
+        if not re.search(r"mcp|albert|restaurant", said, re.I):
+            return "Only prepare a configured MCP action on explicit request."
+        selected = str(args.get("name", ""))
+        params = args.get("arguments") or {}
+        allowed = {x.strip() for x in os.environ.get("ULTRON_VOICE_MCP_WRITE", "").split(",") if x.strip()}
+        if selected not in allowed or not isinstance(params, dict):
+            return "MCP write tool not allowed."
+        preview = json.dumps(params, ensure_ascii=False)
+        if len(preview) > 4000:
+            return "MCP arguments too long."
+        return {"confirm": f"Confirmer l'action MCP {selected} avec ces paramètres : {preview} ?", "action": "mcp_write", "args": {"name": selected, "arguments": params}}
     if name in {"mcp_list", "mcp_read"}:
         if not re.search(r"mcp|albert|restaurant", said, re.I):
             return "Only access the configured MCP service on explicit request."
@@ -166,3 +190,37 @@ def run(name: str, args: dict[str, Any], said: str):
                 except Exception:
                     pass
     return "Unknown connected tool."
+
+def execute(action: str, args: dict[str, Any]) -> str:
+    """Called ONLY by ultron_brain's pending-action confirmation dispatcher."""
+    if action == "home_write":
+        entity = str(args.get("entity", ""))
+        op = str(args.get("operation", ""))
+        if (os.environ.get("ULTRON_HOME_ASSISTANT_CONTROL") != "1"
+                or not re.fullmatch(r"(light|switch)\.[a-z0-9_]+", entity)
+                or op not in {"turn_on", "turn_off"}):
+            return "Contrôle non autorisé."
+        url = os.environ.get("ULTRON_HOME_ASSISTANT_URL", "").rstrip("/")
+        token = os.environ.get("ULTRON_HOME_ASSISTANT_TOKEN", "")
+        if not url.startswith("https://") or not token:
+            return "Home Assistant non connecté."
+        res = httpx.post(f"{url}/api/services/{entity.split('.')[0]}/{op}", headers={"Authorization": f"Bearer {token}"}, json={"entity_id": entity}, timeout=15)
+        res.raise_for_status()
+        return f"Action {op} transmise à {entity}."
+    if action == "mcp_write":
+        tools, clients = _mcp(write=True)
+        try:
+            matching = [t for t in tools if t.spec.name == args.get("name")]
+            if len(matching) != 1:
+                return "Outil MCP non autorisé ou ambigu."
+            result = matching[0].execute(**args.get("arguments", {}))
+            if not result.success:
+                return "L'action MCP a échoué. Vérifiez le service avant de réessayer."
+            return "Action MCP terminée : " + str(result.content)[:2000]
+        finally:
+            for client in clients:
+                try:
+                    client.close()
+                except Exception:
+                    pass
+    return "Action inconnue."

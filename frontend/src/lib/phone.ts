@@ -11,6 +11,7 @@
  * every call stays same-origin, exactly as before.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { secureLink, saveSecureLink } from './phoneVault';
 import { authHeaders, isTauri } from './api';
 import { copyPcKeys, type Paid, type Provider } from './brain';
 
@@ -33,6 +34,7 @@ export type PhoneLink = {
 
 const LINK = 'ultron.phone';
 const QUEUE = 'ultron.phone.queue';
+const JOURNAL = 'ultron.phone.journal';
 const DEFAULTS: PhoneLink = {
   address: '',
   key: '',
@@ -54,14 +56,14 @@ export const onPhone = (): boolean => isTauri() && /Android/i.test(navigator.use
 
 export function loadLink(): PhoneLink {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(LINK) || '{}') };
+    return { ...DEFAULTS, ...secureLink(JSON.parse(localStorage.getItem(LINK) || '{}')) };
   } catch {
     return DEFAULTS;
   }
 }
 
 export function saveLink(l: PhoneLink): void {
-  localStorage.setItem(LINK, JSON.stringify({ ...l, address: l.address.trim().replace(/\/+$/, '') }));
+  localStorage.setItem(LINK, JSON.stringify(saveSecureLink({ ...l, address: l.address.trim().replace(/\/+$/, '') })));
 }
 
 let synced = false;
@@ -106,6 +108,14 @@ function readQueue(): HistoryEntry[] {
   }
 }
 
+function journal(): HistoryEntry[] {
+  try { return JSON.parse(localStorage.getItem(JOURNAL) || '[]'); } catch { return []; }
+}
+function mergeHistory(...groups: HistoryEntry[][]): HistoryEntry[] {
+  const unique = new Map(groups.flat().map(e => [e.id, e]));
+  return [...unique.values()].sort((a,b) => a.ts-b.ts).slice(-400);
+}
+
 async function postHistory(entries: HistoryEntry[], headers: Record<string, string>): Promise<boolean> {
   try {
     const r = await fetch(`${hub()}/v1/ultron/history`, {
@@ -143,18 +153,25 @@ export async function logTurn(user: string, reply: string): Promise<void> {
     { id: id(), ts: ts + 0.001, role: 'ultron', text: reply, from },
   ];
   if (onPhone()) {
+    localStorage.setItem(JOURNAL, JSON.stringify(mergeHistory(journal(), entries)));
     localStorage.setItem(QUEUE, JSON.stringify([...readQueue(), ...entries].slice(-400)));
     if (isSynced()) void flushQueue();
   } else if (isSynced()) await postHistory(entries, authHeaders());
 }
 
 export async function fetchHistory(limit = 30): Promise<HistoryEntry[]> {
-  if (!isSynced()) return readQueue().slice(-limit);
+  const fallback = () => mergeHistory(journal(), readQueue()).slice(-limit);
+  if (!isSynced()) return fallback();
   try {
-    const r = await fetch(`${hub()}/v1/ultron/history?limit=${limit}`, { headers: authHeaders() });
-    return r.ok ? ((await r.json()).entries as HistoryEntry[]) : [];
+    const r = await fetch(`${hub()}/v1/ultron/history?limit=${limit}`, { headers: authHeaders(), signal: AbortSignal.timeout(8000) });
+    if (!r.ok) return onPhone() ? fallback() : [];
+    const received = (await r.json()).entries as HistoryEntry[];
+    if (!onPhone()) return received;
+    const merged = mergeHistory(journal(), readQueue(), received);
+    localStorage.setItem(JOURNAL, JSON.stringify(merged));
+    return merged.slice(-limit);
   } catch {
-    return readQueue().slice(-limit);
+    return onPhone() ? fallback() : [];
   }
 }
 

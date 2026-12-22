@@ -4,6 +4,7 @@
  * One that fails hands over to the next, which on the PC is OmniRoute's job.
  */
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { vaultReady, vaultValue, saveVault } from './phoneVault';
 import { withImage, type PhoneLink } from './phone';
 
 type Msg = { role: string; content: string };
@@ -60,19 +61,19 @@ const PC_KEYS = 'ultron.phone.pckeys';
 
 export function pcKeys(): AiKeys {
   try {
-    return JSON.parse(localStorage.getItem(PC_KEYS) || '{}');
+    return JSON.parse((vaultReady() ? vaultValue('pcKeys') : localStorage.getItem(PC_KEYS)) || '{}');
   } catch {
     return {};
   }
 }
 
-export const forgetPcKeys = (): void => localStorage.removeItem(PC_KEYS);
+export const forgetPcKeys = (): void => { if (vaultReady()) saveVault('pcKeys', '{}'); localStorage.removeItem(PC_KEYS); };
 
 /** Copy the PC's AI keys, each time the phone links. An older PC has none to give. */
 export async function copyPcKeys(address: string, key: string): Promise<void> {
   try {
     const r = await fetch(`${address}/v1/ultron/phone/keys`, { headers: { 'X-Ultron-Phone': key }, signal: AbortSignal.timeout(5000) });
-    if (r.ok) localStorage.setItem(PC_KEYS, JSON.stringify(await r.json()));
+    if (r.ok) { const data = JSON.stringify(await r.json()); if (vaultReady()) saveVault('pcKeys', data); else localStorage.setItem(PC_KEYS, data); }
   } catch {
     // keep the ones from last time
   }

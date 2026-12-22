@@ -10,6 +10,13 @@ import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import android.view.KeyEvent
 import android.provider.Settings
 import android.os.Bundle
@@ -42,6 +49,9 @@ import java.util.concurrent.ConcurrentHashMap
 class WakeArgs { var lang: String = "fr-FR"; var word: String = "ultron" }
 
 @InvokeArg
+class VaultArgs { var name: String = ""; var value: String = "" }
+
+@InvokeArg
 class DeviceArgs { var action: String = ""; var value: String = "" }
 
 @InvokeArg
@@ -71,7 +81,7 @@ class QrArgs {
  * Nothing here talks to the network itself; Android's recognizer may.
  */
 @TauriPlugin(
-    permissions = [Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone"), Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications")]
+    permissions = [Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone"), Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications"), Permission(strings = [Manifest.permission.READ_CONTACTS], alias = "contacts")]
 )
 class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     private var recognizer: SpeechRecognizer? = null
@@ -247,18 +257,72 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun wakeresume(invoke: Invoke) {
         WakeService.paused = false
+        WakeService.followUntil = android.os.SystemClock.elapsedRealtime() + 30_000
         invoke.resolve()
+    }
+
+    private fun vaultKey(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val alias = "ultron.phone.credentials.v1"
+        (ks.getKey(alias, null) as? SecretKey)?.let { return it }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
+            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+        }.generateKey()
+    }
+
+    @Command
+    @Synchronized
+    fun vaultread(invoke: Invoke) {
+        try {
+            val name = invoke.parseArgs(VaultArgs::class.java).name
+            require(name in setOf("link", "pcKeys", "memory"))
+            val encrypted = activity.getSharedPreferences("ultron_secure", Context.MODE_PRIVATE).getString(name, null)
+            val out = JSObject()
+            if (encrypted == null) out.put("value", "") else {
+                val parts = encrypted.split(":")
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, vaultKey(), GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)))
+                cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
+                out.put("value", String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8))
+            }
+            invoke.resolve(out)
+        } catch (_: Exception) { invoke.reject("Stockage sécurisé indisponible") }
+    }
+
+    @Command
+    @Synchronized
+    fun vaultwrite(invoke: Invoke) {
+        try {
+            val args = invoke.parseArgs(VaultArgs::class.java)
+            require(args.name in setOf("link", "pcKeys", "memory") && args.value.length <= 100_000)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, vaultKey())
+            cipher.updateAAD(args.name.toByteArray(Charsets.UTF_8))
+            val encrypted = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" +
+                Base64.encodeToString(cipher.doFinal(args.value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+            check(activity.getSharedPreferences("ultron_secure", Context.MODE_PRIVATE).edit().putString(args.name, encrypted).commit())
+            invoke.resolve()
+        } catch (_: Exception) { invoke.reject("Écriture sécurisée impossible") }
     }
 
     @Command
     fun device(invoke: Invoke) {
         val args = invoke.parseArgs(DeviceArgs::class.java)
+        if (args.action in setOf("dialContact", "smsContact") && getPermissionState("contacts") != PermissionState.GRANTED) {
+            requestPermissionForAlias("contacts", invoke, "deviceContactsAnswered")
+            return
+        }
         activity.runOnUiThread {
             try {
                 val value = args.value.trim()
                 var result = "Ouverture sur Android."
                 val audio = activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
                 when (args.action) {
+                    "time" -> result = "Il est " + java.text.SimpleDateFormat("HH:mm", Locale.FRANCE).format(java.util.Date())
+                    "battery" -> result = "Batterie à " + activity.getSystemService(android.os.BatteryManager::class.java).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) + " %."
+                    "calendarView" -> activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("content://com.android.calendar/time/" + System.currentTimeMillis())))
                     "volume" -> {
                         val level = value.toIntOrNull()?.coerceIn(0, 100) ?: throw IllegalArgumentException("Volume invalide")
                         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -286,6 +350,19 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                         if (listener == null) throw IllegalStateException("Accès aux notifications non autorisé. Dites « autorise les notifications ».")
                         result = listener.summary()
                     }
+                    "dialContact", "smsContact" -> {
+                        val projection = arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                        val numbers = mutableSetOf<String>()
+                        activity.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, projection,
+                            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " = ? COLLATE NOCASE", arrayOf(value), null)?.use { c ->
+                            while (c.moveToNext()) c.getString(0)?.let { numbers.add(android.telephony.PhoneNumberUtils.normalizeNumber(it)) }
+                        }
+                        require(numbers.size == 1 && numbers.first().isNotBlank()) { "Contact absent ou plusieurs numéros : précisez le numéro." }
+                        val number = numbers.first()
+                        if (args.action == "dialContact") activity.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)))
+                        else activity.startActivity(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null)))
+                        result = "Contact trouvé. Confirmez dans l'application Android."
+                    }
                     "dial" -> {
                         require(value.matches(Regex("[+0-9 ().-]{3,30}"))) { "Numéro invalide" }
                         activity.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", value, null)))
@@ -299,13 +376,34 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                     "gmail" -> activity.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")))
                     "calendar" -> activity.startActivity(Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI))
                     "contacts" -> activity.startActivity(Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI))
-                    "files" -> activity.startActivity(Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE))
+                    "files" -> {
+                        (activity as MainActivity).selectDocument { uri ->
+                            if (uri == null) { invoke.reject("Sélection annulée"); return@selectDocument }
+                            Thread {
+                                try {
+                                    val stream = activity.contentResolver.openInputStream(uri) ?: throw IllegalStateException("Fichier inaccessible")
+                                    val bytes = stream.use { input -> val buffer = ByteArray(4096); val out = java.io.ByteArrayOutputStream(); var total = 0
+                                        while (total < 65536) {
+                                            val n = input.read(buffer, 0, minOf(buffer.size, 65536 - total))
+                                            if (n <= 0) break
+                                            out.write(buffer, 0, n); total += n
+                                        }
+                                        out.toByteArray()
+                                    }
+                                    val text = String(bytes, Charsets.UTF_8).take(4000)
+                                    val data = JSObject(); data.put("text", if (text.isBlank()) "Fichier vide." else text); invoke.resolve(data)
+                                } catch (_: Exception) { invoke.reject("Impossible de lire ce document texte") }
+                            }.start()
+                        }
+                        return@runOnUiThread
+                    }
                     "alarm" -> {
-                        val parts = value.split(":")
+                        val alarm = value.split("|", limit = 2)
+                        val parts = alarm[0].split(":")
                         val h = parts.getOrNull(0)?.toIntOrNull() ?: -1
                         val m = parts.getOrNull(1)?.toIntOrNull() ?: -1
                         require(h in 0..23 && m in 0..59) { "Heure invalide" }
-                        activity.startActivity(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, h).putExtra(AlarmClock.EXTRA_MINUTES, m).putExtra(AlarmClock.EXTRA_SKIP_UI, false))
+                        activity.startActivity(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, h).putExtra(AlarmClock.EXTRA_MINUTES, m).putExtra(AlarmClock.EXTRA_SKIP_UI, false).putExtra(AlarmClock.EXTRA_MESSAGE, alarm.getOrNull(1)?.take(100) ?: "Ultron"))
                         result = "Alarme préparée. Vérifiez dans l'horloge."
                     }
                     "app" -> {
@@ -320,6 +418,12 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                 val out = JSObject(); out.put("text", result); invoke.resolve(out)
             } catch (e: Exception) { invoke.reject(e.message ?: "Action Android indisponible") }
         }
+    }
+
+    @PermissionCallback
+    private fun deviceContactsAnswered(invoke: Invoke) {
+        if (getPermissionState("contacts") == PermissionState.GRANTED) device(invoke)
+        else invoke.reject("Accès aux contacts refusé")
     }
 
     @Command

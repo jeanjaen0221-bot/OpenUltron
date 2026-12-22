@@ -13,7 +13,8 @@ import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
 import { NeuralOrb } from '../lib/neuralOrb';
 import { UltronTour, VOICE } from '../components/UltronTour';
-import { deviceCommand, runDevice, wakeStart, wakeStop, wakePoll, wakeResume, wakePause } from '../lib/androidTools';
+import { vaultReady } from '../lib/phoneVault';
+import { deviceCommand, runDevice, localMemory, wakeStart, wakeStop, wakePoll, wakeResume, wakePause } from '../lib/androidTools';
 import { PhoneHud, useBack, type Sheet } from '../components/PhoneHud';
 import { LinkQr, PhoneLinkSettings, PhoneScan } from '../components/PhoneLink';
 import { PhoneSetup, type SetupStep } from '../components/PhoneSetup';
@@ -890,16 +891,17 @@ export function UltronPage() {
         abortRef.current = null;
         return resume();
       }
+      const memoryReply = onPhone() && !isSynced() ? localMemory(text) : null;
       const nativeCommand = onPhone() ? deviceCommand(text) : null;
-      if (nativeCommand) {
+      if (nativeCommand || memoryReply !== null) {
         let reply: string;
-        try { reply = await runDevice(nativeCommand); }
+        try { reply = memoryReply ?? await runDevice(nativeCommand!); }
         catch (e) { reply = 'Action Android indisponible : ' + String((e as Error)?.message ?? e); }
         if (runId !== runIdRef.current) return;
         say({ role: 'ultron', text: reply });
-        if (nativeCommand.action !== 'notifications') void logTurn(text, reply);
+        if (nativeCommand && !['notifications','files','dialContact','smsContact'].includes(nativeCommand.action)) void logTurn(text, reply);
         go('speaking');
-        await speakNative(reply, s.lang, s.rate).catch(() => undefined);
+        await speakNative(nativeCommand?.action === 'files' ? 'Document affiché dans la discussion.' : reply, s.lang, s.rate).catch(() => undefined);
         if (runId !== runIdRef.current) return;
         abortRef.current = null;
         return resume();
@@ -1655,6 +1657,8 @@ export function UltronPage() {
         <PhoneHud
           phase={phase}
           linked={link === 'synced'}
+          wakeActive={wakeActive}
+          wakeName={wakeName}
           local={local}
           log={log}
           heard={heardLive}
@@ -2231,6 +2235,7 @@ export function UltronPage() {
 
             {onPhone() && <fieldset>
               <legend>Coûts IA</legend>
+              <p className="jv-hint">{vaultReady() ? 'Clés enregistrées avec Android Keystore.' : 'Stockage sécurisé indisponible : évitez de saisir de nouvelles clés.'}</p>
               <label>Maximum d’appels payants par jour<input type="number" min="0" max="100" value={paidLimit} onChange={e => { const n = String(Math.max(0, Math.min(100, Number(e.target.value) || 0))); setPaidLimit(n); localStorage.setItem('ultron.phone.paidDailyLimit', n); }} /></label>
               <p className="jv-hint">0 bloque les fournisseurs payants explicites du téléphone. Les fournisseurs dits gratuits et le serveur PC peuvent facturer selon leur compte ; ce compteur n'est pas une limite en euros.</p>
             </fieldset>}
@@ -2238,7 +2243,7 @@ export function UltronPage() {
               <legend>Écoute permanente hors ligne</legend>
               <label>Mot d’activation<input value={wakeName} disabled={wakeActive} maxLength={40} onChange={e => { setWakeName(e.target.value); localStorage.setItem('ultron.wakeName', e.target.value); }} /></label>
               <button className="jv-reset" type="button" onClick={() => void toggleWake()}>{wakeActive ? 'Arrêter l’écoute permanente' : 'Activer l’écoute permanente'}</button>
-              <p className="jv-hint">{wakeStatus}. Le microphone reste actif avec notification. Les commandes reçues écran verrouillé attendent la réouverture d’Ultron. Android doit disposer de la reconnaissance vocale locale.</p>
+              <p className="jv-hint">{wakeStatus}. Le microphone reste actif avec notification. Heure, batterie, volume et pause média fonctionnent localement ; les autres commandes reçues écran verrouillé attendent la réouverture d’Ultron. Android doit disposer de la reconnaissance vocale locale.</p>
               <p className="jv-hint">Commandes locales : ouvre Gmail, appelle 047…, prépare un SMS, règle le volume à 50 %, alarme à 7 h 30, ouvre contacts.</p>
             </fieldset>}
             {!onPhone() && <label className="jv-check">

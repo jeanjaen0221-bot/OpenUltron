@@ -33,6 +33,8 @@ function greeting(name: string) {
 export function PhoneHud(p: {
   phase: Phase;
   linked: boolean;
+  wakeActive: boolean;
+  wakeName: string;
   local: boolean; // Gemma, on this phone, is answering
   log: Line[];
   heard: string;
@@ -68,7 +70,7 @@ export function PhoneHud(p: {
   const waiting = phase === 'thinking' && !(last?.role === 'ultron' && last.text);
   const head = p.heard || (waiting ? asked : talked && reply ? reply : p.vision ? '' : greeting(p.callMe));
   const size = head.length < 70 ? 'l' : head.length < 190 ? 'm' : 's';
-  const state = { idle: 'Touche l’orbe pour parler', listening: 'À l’écoute', thinking: p.local ? 'Réflexion sur ce téléphone. La première réponse peut prendre du temps.' : 'Réflexion', speaking: 'Je parle' }[phase];
+  const state = { idle: p.wakeActive ? 'Écoute permanente · « ' + p.wakeName + ' »' : 'Touche l’orbe pour parler', listening: 'À l’écoute', thinking: p.local ? 'Réflexion sur ce téléphone. La première réponse peut prendre du temps.' : 'Réflexion', speaking: 'Je parle' }[phase];
   const busy = phase === 'thinking' || phase === 'speaking';
   const typed = !!p.draft.trim();
   const note = last?.role === 'system' ? last.text : '';
@@ -102,7 +104,7 @@ export function PhoneHud(p: {
         </button>
       </header>
 
-      <button className="ph-core" onClick={p.onCore} aria-label={phase === 'idle' ? 'Commencer à parler' : phase === 'listening' ? 'Arrêter l’écoute' : 'Interrompre'}>
+      <button className="ph-core" onClick={p.onCore} aria-label={phase === 'idle' ? (p.wakeActive ? 'Arrêter l’écoute permanente' : 'Commencer à parler') : phase === 'listening' ? 'Arrêter l’écoute' : 'Interrompre'}>
         <svg viewBox="0 0 400 400" aria-hidden>
           <circle cx="200" cy="200" r="190" strokeWidth="6" strokeDasharray="1 8.95" />
           <circle cx="200" cy="200" r="176" strokeWidth="1.5" strokeDasharray="120 1000" className="arc" />
@@ -134,7 +136,7 @@ export function PhoneHud(p: {
         {typed ? (
           <button type="submit" className="ph-go" aria-label="Envoyer"><ArrowUp size={24} /></button>
         ) : (
-          <button type="button" className="ph-go" onClick={p.onCore} aria-label={busy ? 'Arrêter' : phase === 'listening' ? 'Arrêter l’écoute' : 'Parler'}>
+          <button type="button" className="ph-go" onClick={p.onCore} aria-label={busy ? 'Arrêter' : phase === 'listening' || p.wakeActive ? 'Arrêter l’écoute' : 'Parler'}>
             {busy ? <Square size={18} fill="currentColor" /> : phase === 'listening' ? <span className="ph-bars" aria-hidden><i /><i /><i /><i /></span> : <Mic size={24} />}
           </button>
         )}
