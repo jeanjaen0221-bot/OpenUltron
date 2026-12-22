@@ -88,7 +88,10 @@ export async function checkLink(): Promise<boolean> {
   }
   const was = synced;
   synced = ok;
-  if (ok && !was) await Promise.all([flushQueue(), copyPcKeys(address, key)]);
+  if (ok) {
+    void flushQueue();
+    if (!was) void copyPcKeys(address, key);
+  }
   return ok;
 }
 
@@ -109,6 +112,7 @@ async function postHistory(entries: HistoryEntry[], headers: Record<string, stri
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify({ entries }),
+      signal: AbortSignal.timeout(8000),
     });
     return r.ok;
   } catch {
@@ -116,9 +120,17 @@ async function postHistory(entries: HistoryEntry[], headers: Record<string, stri
   }
 }
 
+let flushing = false;
 async function flushQueue(): Promise<void> {
-  const q = readQueue();
-  if (q.length && (await postHistory(q, authHeaders()))) localStorage.removeItem(QUEUE);
+  if (flushing || !isSynced()) return;
+  flushing = true;
+  try {
+    const q = readQueue();
+    if (q.length && await postHistory(q, authHeaders())) {
+      const sent = new Set(q.map(e => e.id));
+      localStorage.setItem(QUEUE, JSON.stringify(readQueue().filter(e => !sent.has(e.id))));
+    }
+  } finally { flushing = false; }
 }
 
 /** Store one exchange in the shared history (or queue it until the PC is back). */
@@ -130,8 +142,10 @@ export async function logTurn(user: string, reply: string): Promise<void> {
     { id: id(), ts, role: 'user', text: user, from },
     { id: id(), ts: ts + 0.001, role: 'ultron', text: reply, from },
   ];
-  if (isSynced() && (await postHistory(entries, authHeaders()))) return;
-  if (onPhone()) localStorage.setItem(QUEUE, JSON.stringify([...readQueue(), ...entries].slice(-400)));
+  if (onPhone()) {
+    localStorage.setItem(QUEUE, JSON.stringify([...readQueue(), ...entries].slice(-400)));
+    if (isSynced()) void flushQueue();
+  } else if (isSynced()) await postHistory(entries, authHeaders());
 }
 
 export async function fetchHistory(limit = 30): Promise<HistoryEntry[]> {
@@ -140,7 +154,7 @@ export async function fetchHistory(limit = 30): Promise<HistoryEntry[]> {
     const r = await fetch(`${hub()}/v1/ultron/history?limit=${limit}`, { headers: authHeaders() });
     return r.ok ? ((await r.json()).entries as HistoryEntry[]) : [];
   } catch {
-    return [];
+    return readQueue().slice(-limit);
   }
 }
 

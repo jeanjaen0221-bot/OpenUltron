@@ -403,9 +403,9 @@ def _calendar() -> Any:
 
 def _day(raw: str | None) -> date:
     raw = (raw or "today").strip().lower()
-    if raw == "tomorrow":
+    if raw in ("tomorrow", "demain"):
         return date.today() + timedelta(days=1)
-    if raw == "yesterday":
+    if raw in ("yesterday", "hier"):
         return date.today() - timedelta(days=1)
     try:
         return date.fromisoformat(raw)
@@ -418,6 +418,9 @@ def calendar_events(day: str | None = "today", days: int = 1) -> list[dict[str, 
 
     start = datetime.combine(_day(day), datetime.min.time()).astimezone()
     end = start + timedelta(days=max(1, min(int(days or 1), 7)))
+    from ultron.server import connected_tools
+    if connected_tools.connected("calendar"):
+        return connected_tools.calendar_list(start, end)
     out = []
     for ev in recurring_ical_events.of(_calendar()).between(start, end):
         s = ev.get("DTSTART").dt
@@ -634,7 +637,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
     if name == "forget":
         words = str(args.get("fact", "")).strip()
-        if not words or not _asked(said, r"\b(forget|delete|remove|erase|bhool)\b"):
+        if not words or not _asked(said, r"\b(forget|delete|remove|erase|bhool|oublie|efface|supprime)\b"):
             return "Only forget things when the user asks."
         with _lock, db() as con:
             n = con.execute(
@@ -648,7 +651,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
     if name == "set_reminder":
         text = str(args.get("text", "")).strip()[:200]
         if not _asked(
-            said, r"\b(remind|reminder|alarm|wake me|alert me|yaad dila|notify me)\b"
+            said, r"\b(remind|reminder|alarm|wake me|alert me|yaad dila|notify me|rappelle|rappel|alarme|réveil|préviens)\b"
         ):
             return "Only set reminders the user asked for."
         when = _parse_when(args.get("at"), args.get("in_minutes"))

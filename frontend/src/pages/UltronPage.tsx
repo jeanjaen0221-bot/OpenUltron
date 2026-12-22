@@ -13,6 +13,7 @@ import { useSupporter } from '../lib/early';
 import { checkKey, saveKey } from '../lib/license';
 import { NeuralOrb } from '../lib/neuralOrb';
 import { UltronTour, VOICE } from '../components/UltronTour';
+import { deviceCommand, runDevice, wakeStart, wakeStop, wakePoll, wakeResume, wakePause } from '../lib/androidTools';
 import { PhoneHud, useBack, type Sheet } from '../components/PhoneHud';
 import { LinkQr, PhoneLinkSettings, PhoneScan } from '../components/PhoneLink';
 import { PhoneSetup, type SetupStep } from '../components/PhoneSetup';
@@ -267,6 +268,11 @@ function pickBrowserVoice(name: string): SpeechSynthesisVoice | undefined {
 
 export function UltronPage() {
   const navigate = useNavigate();
+  const [wakeActive, setWakeActive] = useState(false);
+  const [wakeStatus, setWakeStatus] = useState('Arrêté');
+  const wakeRef = useRef(false);
+  const [paidLimit, setPaidLimit] = useState(() => localStorage.getItem('ultron.phone.paidDailyLimit') ?? '10');
+  const [wakeName, setWakeName] = useState(() => localStorage.getItem('ultron.wakeName') || 'Ultron');
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
@@ -766,6 +772,7 @@ export function UltronPage() {
   const resume = useCallback(() => {
     if (onPhone()) {
       // Android: the phone's recognizer, one sentence at a time, while the mic is on.
+      if (wakeRef.current) { void wakeResume().catch(() => undefined); return go('idle'); }
       if (!phoneEarsRef.current) return go('idle');
       go('listening');
       void listenOnce(settingsRef.current.lang).then(
@@ -863,6 +870,8 @@ export function UltronPage() {
       orbRef.current.effort = 'easy';
       orbRef.current.tools = 0;
       go('thinking');
+      if (onPhone() && wakeRef.current) await wakePause().catch(() => undefined);
+      if (runId !== runIdRef.current) return;
       say({ role: 'user', text });
       if (LEARN_VOICE.test(text)) setTour(VOICE);
 
@@ -878,6 +887,20 @@ export function UltronPage() {
         replyRef.current = '';
         localStorage.setItem(FRESH_KEY, String(Date.now() / 1000));
         say({ role: 'ultron', text: s.lang === 'fr-FR' ? 'Nouvelle conversation.' : 'Fresh start.' });
+        abortRef.current = null;
+        return resume();
+      }
+      const nativeCommand = onPhone() ? deviceCommand(text) : null;
+      if (nativeCommand) {
+        let reply: string;
+        try { reply = await runDevice(nativeCommand); }
+        catch (e) { reply = 'Action Android indisponible : ' + String((e as Error)?.message ?? e); }
+        if (runId !== runIdRef.current) return;
+        say({ role: 'ultron', text: reply });
+        if (nativeCommand.action !== 'notifications') void logTurn(text, reply);
+        go('speaking');
+        await speakNative(reply, s.lang, s.rate).catch(() => undefined);
+        if (runId !== runIdRef.current) return;
         abortRef.current = null;
         return resume();
       }
@@ -945,9 +968,9 @@ export function UltronPage() {
               ['/v1/chat/completions', { ...body, model: LOCAL_MODEL }, authHeaders()],
             ];
 
-      const alone = isSynced()
-        ? []
-        : phoneRoutes(loadLink(), pcKeys(), messages, image, (await gemmaState()).state === 'ready', { temperature: body.temperature, max_tokens: body.max_tokens });
+      const alone = onPhone() && !isSynced()
+        ? phoneRoutes(loadLink(), pcKeys(), messages, image, (await gemmaState()).state === 'ready', { temperature: body.temperature, max_tokens: body.max_tokens }).filter(r => s.model !== LOCAL_MODEL || r.name === 'Gemma')
+        : [];
       if (runId !== runIdRef.current) return;
       if (!isSynced() && !alone.length) {
         historyRef.current.pop();
@@ -1043,7 +1066,7 @@ export function UltronPage() {
       }
       // Phone without the PC: each of its brains in turn, until one answers.
       const reasons: string[] = [];
-      for (const route of alone) {
+      for (const route of full ? [] : alone) {
         setLocal(route.name === 'Gemma');
         try {
           // Gemma gets the short rules and no worked example: every word costs it time.
@@ -1281,12 +1304,54 @@ export function UltronPage() {
       interrupt();
       resume();
     } else if (onPhone()) {
+      if (wakeRef.current) { wakeRef.current = false; setWakeActive(false); void wakeStop().catch(() => undefined); go('idle'); return; }
       phoneEarsRef.current = !phoneEarsRef.current;
       if (!phoneEarsRef.current) stopNative();
       resume();
     } else if (streamRef.current) stopMic();
     else void startMic();
-  }, [interrupt, resume, startMic, stopMic]);
+  }, [go, interrupt, resume, startMic, stopMic]);
+
+  // The service stays active while Android hides the WebView, but only the
+  // visible HUD consumes a command. No UI actions are executed on a locked screen.
+  useEffect(() => {
+    if (!onPhone()) return;
+    let busy = false;
+    const poll = async () => {
+      if (busy || document.hidden || !['idle','listening'].includes(phaseRef.current)) return;
+      busy = true;
+      try {
+        const d = await wakePoll();
+        wakeRef.current = d.active;
+        setWakeActive(d.active);
+        setWakeStatus(d.status);
+        if (d.active && d.text) {
+          phoneEarsRef.current = false;
+          // Treat as spoken; the PC's owner-verification policy still applies.
+          const verification = await checkNoAudio();
+          if (verification.owner) await respond(d.text, true);
+          else { setLog(l => [...l, { role: 'system', text: 'Commande vocale non vérifiée.' }]); await wakeResume(); }
+        }
+      } catch { /* older native build */ }
+      finally { busy = false; }
+    };
+    const id = setInterval(() => void poll(), 750);
+    return () => clearInterval(id);
+  }, [respond]);
+  const toggleWake = async () => {
+    try {
+      if (wakeRef.current) {
+        await wakeStop(); wakeRef.current = false; setWakeActive(false); setWakeStatus('Arrêté'); return;
+      }
+      phoneEarsRef.current = false;
+      stopNative();
+      await wakeStart(settings.lang, wakeName);
+      wakeRef.current = true;
+      setWakeActive(true);
+      setWakeStatus('Démarrage…');
+      go('idle');
+    } catch (e) { setWakeStatus(String((e as Error)?.message ?? e)); }
+  };
 
   const ask = (t: string) => {
     interrupt();
@@ -2164,10 +2229,22 @@ export function UltronPage() {
             </label>
             </>)}
 
-            <label className="jv-check">
+            {onPhone() && <fieldset>
+              <legend>Coûts IA</legend>
+              <label>Maximum d’appels payants par jour<input type="number" min="0" max="100" value={paidLimit} onChange={e => { const n = String(Math.max(0, Math.min(100, Number(e.target.value) || 0))); setPaidLimit(n); localStorage.setItem('ultron.phone.paidDailyLimit', n); }} /></label>
+              <p className="jv-hint">0 bloque les fournisseurs payants explicites du téléphone. Les fournisseurs dits gratuits et le serveur PC peuvent facturer selon leur compte ; ce compteur n'est pas une limite en euros.</p>
+            </fieldset>}
+            {onPhone() && <fieldset>
+              <legend>Écoute permanente hors ligne</legend>
+              <label>Mot d’activation<input value={wakeName} disabled={wakeActive} maxLength={40} onChange={e => { setWakeName(e.target.value); localStorage.setItem('ultron.wakeName', e.target.value); }} /></label>
+              <button className="jv-reset" type="button" onClick={() => void toggleWake()}>{wakeActive ? 'Arrêter l’écoute permanente' : 'Activer l’écoute permanente'}</button>
+              <p className="jv-hint">{wakeStatus}. Le microphone reste actif avec notification. Les commandes reçues écran verrouillé attendent la réouverture d’Ultron. Android doit disposer de la reconnaissance vocale locale.</p>
+              <p className="jv-hint">Commandes locales : ouvre Gmail, appelle 047…, prépare un SMS, règle le volume à 50 %, alarme à 7 h 30, ouvre contacts.</p>
+            </fieldset>}
+            {!onPhone() && <label className="jv-check">
               <input type="checkbox" checked={!!settings.autoListen} onChange={(e) => toggleHandsFree(e.target.checked)} />
               {onPhone() ? "Mains libres (écoute automatique)" : "Hands-free (start listening automatically without pressing Space)"}
-            </label>
+            </label>}
             <label className="jv-check">
               <input type="checkbox" checked={settings.wakeWord} onChange={(e) => update({ wakeWord: e.target.checked })} />
               {onPhone() ? "Dire « Ultron » pour commencer (suivi pendant 30 s)" : "Say “Ultron” to start (follow-ups within 30 s don’t need it)"}

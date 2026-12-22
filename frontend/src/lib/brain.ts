@@ -191,12 +191,32 @@ export function gemmaArgs(messages: Msg[], image: string | null) {
   };
 }
 
+const PAID_NAMES = new Set(['Claude', 'OpenAI', 'Your AI', 'Your PC’s AI']);
+const PAID_USAGE = 'ultron.phone.paidUsage';
+export function paidUsage(): { day: string; count: number } {
+  const day = new Date().toLocaleDateString('en-CA');
+  try {
+    const saved = JSON.parse(localStorage.getItem(PAID_USAGE) || '{}');
+    if (saved.day === day && Number.isInteger(saved.count) && saved.count >= 0) return saved;
+  } catch { /* storage unavailable */ }
+  return { day, count: 0 };
+}
+function reservePaid(name: string) {
+  if (!PAID_NAMES.has(name)) return;
+  const usage = paidUsage();
+  const raw = localStorage.getItem('ultron.phone.paidDailyLimit');
+  const limit = raw === null ? 10 : Math.max(0, Math.min(100, Number(raw) || 0));
+  if (usage.count >= limit) throw new Error('Limite quotidienne des appels payants atteinte');
+  localStorage.setItem(PAID_USAGE, JSON.stringify({ ...usage, count: usage.count + 1 }));
+}
+
 const PATIENCE = 20_000; // a cloud that says nothing for this long hands over to the next
 
 export async function* answer(route: Route, messages: Msg[], image: string | null, signal: AbortSignal): AsyncGenerator<string> {
-  if (!('url' in route)) return yield* native('gemma', gemmaArgs(messages, image), signal);
+  reservePaid(route.name);
+  if (!('url' in route)) return yield* native('gemma', gemmaArgs(messages, image), AbortSignal.any([signal, AbortSignal.timeout(180_000)]));
   const quiet = new AbortController();
-  const timer = setTimeout(() => quiet.abort(new Error('slow')), PATIENCE);
+  let timer = setTimeout(() => quiet.abort(new Error('slow')), PATIENCE);
   const both = AbortSignal.any([signal, quiet.signal]);
   const body = JSON.stringify({ ...route.body, stream: true });
   try {
@@ -206,6 +226,7 @@ export async function* answer(route: Route, messages: Msg[], image: string | nul
       const text = sseText(line);
       if (!text) continue;
       clearTimeout(timer);
+      timer = setTimeout(() => quiet.abort(new Error('slow')), PATIENCE);
       yield text;
     }
   } finally {

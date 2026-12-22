@@ -3,6 +3,15 @@ package com.ultron.phone
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.os.Build
+import android.net.Uri
+import android.media.AudioManager
+import android.provider.AlarmClock
+import android.provider.CalendarContract
+import android.provider.ContactsContract
+import android.content.Context
+import android.view.KeyEvent
+import android.provider.Settings
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -28,6 +37,12 @@ import com.google.zxing.qrcode.QRCodeReader
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+
+@InvokeArg
+class WakeArgs { var lang: String = "fr-FR"; var word: String = "ultron" }
+
+@InvokeArg
+class DeviceArgs { var action: String = ""; var value: String = "" }
 
 @InvokeArg
 class ListenArgs {
@@ -56,7 +71,7 @@ class QrArgs {
  * Nothing here talks to the network itself; Android's recognizer may.
  */
 @TauriPlugin(
-    permissions = [Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone")]
+    permissions = [Permission(strings = [Manifest.permission.RECORD_AUDIO], alias = "microphone"), Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = "notifications")]
 )
 class VoicePlugin(private val activity: Activity) : Plugin(activity) {
     private var recognizer: SpeechRecognizer? = null
@@ -161,6 +176,150 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         speaking.values.forEach { it.resolve() }
         speaking.clear()
         invoke.resolve()
+    }
+
+    @Command
+    fun wakestart(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(activity)) {
+            invoke.reject("Reconnaissance locale Android indisponible (Android 12+ requis)")
+            return
+        }
+        if (getPermissionState("microphone") != PermissionState.GRANTED) {
+            requestPermissionForAlias("microphone", invoke, "wakeMicAnswered")
+        } else wakeNotification(invoke)
+    }
+
+    @PermissionCallback
+    private fun wakeMicAnswered(invoke: Invoke) {
+        if (getPermissionState("microphone") == PermissionState.GRANTED) wakeNotification(invoke)
+        else invoke.reject("Microphone refusé")
+    }
+
+    private fun wakeNotification(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") != PermissionState.GRANTED)
+            requestPermissionForAlias("notifications", invoke, "wakeNotificationsAnswered")
+        else launchWake(invoke)
+    }
+
+    @PermissionCallback
+    private fun wakeNotificationsAnswered(invoke: Invoke) {
+        if (getPermissionState("notifications") == PermissionState.GRANTED) launchWake(invoke)
+        else invoke.reject("Autorisez les notifications pour pouvoir arrêter l'écoute")
+    }
+
+    private fun launchWake(invoke: Invoke) {
+        val args = invoke.parseArgs(WakeArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                recognizer?.cancel()
+                activity.startForegroundService(Intent(activity, WakeService::class.java).apply {
+                    putExtra("lang", args.lang); putExtra("word", args.word)
+                })
+                invoke.resolve()
+            } catch (e: Exception) { invoke.reject(e.message ?: "Impossible de démarrer l'écoute") }
+        }
+    }
+
+    @Command
+    fun wakestop(invoke: Invoke) {
+        activity.stopService(Intent(activity, WakeService::class.java))
+        invoke.resolve()
+    }
+
+    @Command
+    fun wakepoll(invoke: Invoke) {
+        val out = JSObject()
+        out.put("active", WakeService.active)
+        out.put("status", WakeService.status)
+        // Atomically consume only while the HUD explicitly polls for a request.
+        val next = WakeService.pending.getAndSet(null)
+        if (next != null) WakeService.paused = true
+        out.put("text", next ?: "")
+        invoke.resolve(out)
+    }
+
+    @Command
+    fun wakepause(invoke: Invoke) {
+        WakeService.paused = true
+        invoke.resolve()
+    }
+
+    @Command
+    fun wakeresume(invoke: Invoke) {
+        WakeService.paused = false
+        invoke.resolve()
+    }
+
+    @Command
+    fun device(invoke: Invoke) {
+        val args = invoke.parseArgs(DeviceArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                val value = args.value.trim()
+                var result = "Ouverture sur Android."
+                val audio = activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                when (args.action) {
+                    "volume" -> {
+                        val level = value.toIntOrNull()?.coerceIn(0, 100) ?: throw IllegalArgumentException("Volume invalide")
+                        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                        audio.setStreamVolume(AudioManager.STREAM_MUSIC, (max * level + 50) / 100, AudioManager.FLAG_SHOW_UI)
+                        result = "Volume média réglé à $level %."
+                    }
+                    "volumeUp", "volumeDown" -> {
+                        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, if (args.action == "volumeUp") AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+                        result = "Volume média ajusté."
+                    }
+                    "play", "pause", "next", "previous" -> {
+                        val code = when (args.action) {
+                            "play" -> KeyEvent.KEYCODE_MEDIA_PLAY
+                            "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+                            else -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                        }
+                        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+                        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+                        result = "Commande média transmise."
+                    }
+                    "notificationSettings" -> activity.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    "notifications" -> {
+                        val listener = UltronNotifications.instance
+                        if (listener == null) throw IllegalStateException("Accès aux notifications non autorisé. Dites « autorise les notifications ».")
+                        result = listener.summary()
+                    }
+                    "dial" -> {
+                        require(value.matches(Regex("[+0-9 ().-]{3,30}"))) { "Numéro invalide" }
+                        activity.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", value, null)))
+                        result = "Numéro préparé. Confirmez l'appel dans le téléphone."
+                    }
+                    "sms" -> {
+                        require(value.matches(Regex("[+0-9 ().-]{3,30}"))) { "Numéro invalide" }
+                        activity.startActivity(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", value, null)))
+                        result = "SMS préparé. Rédigez et envoyez dans la messagerie."
+                    }
+                    "gmail" -> activity.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")))
+                    "calendar" -> activity.startActivity(Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI))
+                    "contacts" -> activity.startActivity(Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI))
+                    "files" -> activity.startActivity(Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE))
+                    "alarm" -> {
+                        val parts = value.split(":")
+                        val h = parts.getOrNull(0)?.toIntOrNull() ?: -1
+                        val m = parts.getOrNull(1)?.toIntOrNull() ?: -1
+                        require(h in 0..23 && m in 0..59) { "Heure invalide" }
+                        activity.startActivity(Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, h).putExtra(AlarmClock.EXTRA_MINUTES, m).putExtra(AlarmClock.EXTRA_SKIP_UI, false))
+                        result = "Alarme préparée. Vérifiez dans l'horloge."
+                    }
+                    "app" -> {
+                        val apps = activity.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                        val found = apps.filter { it.loadLabel(activity.packageManager).toString().equals(value, ignoreCase = true) }
+                        require(found.size == 1) { "Application introuvable ou nom ambigu : $value" }
+                        val info = found.first().activityInfo
+                        activity.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(info.packageName, info.name))
+                    }
+                    else -> throw IllegalArgumentException("Commande Android inconnue")
+                }
+                val out = JSObject(); out.put("text", result); invoke.resolve(out)
+            } catch (e: Exception) { invoke.reject(e.message ?: "Action Android indisponible") }
+        }
     }
 
     @Command
