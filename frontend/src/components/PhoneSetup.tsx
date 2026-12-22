@@ -7,11 +7,11 @@ export type SetupStep = 'start' | 'key' | 'gemma';
 const NAMES: Record<Provider, string> = { openrouter: 'OpenRouter', nvidia: 'NVIDIA', google: 'Google', claude: 'Claude', openai: 'OpenAI' };
 const BRAINS: (Provider | 'other')[] = ['openrouter', 'nvidia', 'google', 'claude', 'openai', 'other'];
 const SIGN_IN: Record<Provider, string> = {
-  openrouter: 'It’s free, no card needed.',
-  nvidia: 'It’s free; it may ask for your phone number.',
-  google: 'It’s free, no card needed, and good with photos. On the free plan Google may use what you send to improve its products. If you turned on billing there, it costs you.',
-  claude: 'You pay Anthropic for what you use.',
-  openai: 'You pay OpenAI for what you use.',
+  openrouter: 'Gratuit, sans carte bancaire.',
+  nvidia: 'Gratuit ; ton numéro de téléphone peut être demandé.',
+  google: 'Gratuit, sans carte bancaire, adapté aux photos. Google peut utiliser tes envois pour améliorer ses produits. Si tu actives la facturation, des frais peuvent s’appliquer.',
+  claude: 'Anthropic facture selon ton utilisation.',
+  openai: 'OpenAI facture selon ton utilisation.',
 };
 const MAKE: Record<Provider, string> = { openrouter: 'Create Key', nvidia: 'Generate API Key', google: 'Create API key', claude: 'Create Key', openai: 'Create new secret key' };
 
@@ -39,7 +39,7 @@ export function PhoneSetup(p: { link: PhoneLink; step: SetupStep; onStep: (s: Se
           <p>Choisis une option. Tu peux ajouter les autres ensuite.</p>
           <button className="pu-way" onClick={p.onScan}>
             <Monitor size={26} aria-hidden />
-            <span><b>Relier mon PC</b><small>Scanne le code du PC pour récupérer ses clés IA et OmniRoute.</small></span>
+            <span><b>Relier mon serveur ou PC</b><small>Utilise les paramètres de connexion pour Railway, ou scanne le QR code de ton PC.</small></span>
           </button>
           <button className="pu-way" onClick={() => setStep('key')}>
             {clouds.length ? <Check size={26} aria-hidden /> : <KeyRound size={26} aria-hidden />}
@@ -107,10 +107,10 @@ function KeyStep({ link, onSave }: { link: PhoneLink; onSave: (l: PhoneLink) => 
                 <b>{name}</b>
                 <small>{free ? 'Gratuit' : 'Payant'} · {!has ? 'Ajouter une clé' : `${mine ? 'Clé ajoutée' : 'Clé du PC'}, ${on ? 'activé' : 'désactivé'}`}</small>
               </button>
-              {has && <input type="checkbox" role="switch" checked={on} onChange={(e) => flip(b, e.target.checked)} aria-label={`Use ${name}`} />}
+              {has && <input type="checkbox" role="switch" checked={on} onChange={(e) => flip(b, e.target.checked)} aria-label={`Utiliser ${name}`} />}
             </div>
             {asking === b && (
-              <div className="pu-cost" role="alertdialog" aria-label={`Use ${name}?`}>
+              <div className="pu-cost" role="alertdialog" aria-label={`Utiliser ${name} ?`}>
                 <p><b>Cette option est payante.</b> {name} est une API payante : chaque réponse sera facturée sur ton compte. Vérifie tes crédits.</p>
                 <button className="jv-reset jv-go" onClick={() => (onSave({ ...link, paid: b as Paid }), setAsking(null))}>Oui, utiliser {name}</button>
                 <button className="jv-reset" onClick={() => setAsking(null)}>Laisser désactivé</button>

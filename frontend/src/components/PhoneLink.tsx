@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScanLine, Sparkles, X } from 'lucide-react';
 import { cloudNames, pcKeys } from '../lib/brain';
-import { readQr, type PhoneLink } from '../lib/phone';
+import { readQr, RAILWAY_URL, type PhoneLink } from '../lib/phone';
 import { linkCode, qr, readLinkCode } from '../lib/qr';
 import { CAM_CSS, openCam } from './PhoneVision';
 
@@ -16,7 +16,7 @@ export function LinkQr({ address, pairKey }: { address: string; pairKey: string 
   }, [address, pairKey]);
   if (!path) return null;
   return (
-    <svg viewBox="0 0 45 45" role="img" aria-label="QR code that links your phone" shapeRendering="crispEdges" style={{ width: 220, maxWidth: '100%', borderRadius: 12, background: '#fff' }}>
+    <svg viewBox="0 0 45 45" role="img" aria-label="QR code d’appairage du téléphone" shapeRendering="crispEdges" style={{ width: 220, maxWidth: '100%', borderRadius: 12, background: '#fff' }}>
       <path d={path} fill="#000" />
     </svg>
   );
@@ -44,7 +44,7 @@ export function PhoneLinkSettings(p: {
       <legend>Mode de fonctionnement</legend>
       <div className="ph-tabs pl-mode" role="group" aria-label="Mode de fonctionnement">
         <button aria-pressed={link.standalone} onClick={() => p.onSave({ ...link, standalone: true })}>Autonome</button>
-        <button aria-pressed={!link.standalone} onClick={() => p.onSave({ ...link, standalone: false })}>Connecté à mon PC</button>
+        <button aria-pressed={!link.standalone} onClick={() => p.onSave({ ...link, standalone: false })}>Connecté à un serveur ou PC</button>
       </div>
       {link.standalone ? (
         <p className="jv-hint">Ultron fonctionne uniquement sur ce téléphone.</p>
@@ -52,33 +52,36 @@ export function PhoneLinkSettings(p: {
         <>
           <p className="jv-hint" role="status">
             {p.linked
-              ? `Connecté à ${link.address.replace('https://', '')}. Même moteur IA, outils et conversations que sur ton PC.`
+              ? `Connecté à ${link.address.replace('https://', '')}. Moteur IA et outils disponibles sur ce serveur.`
               : paired
-                ? 'Ton PC ne répond pas. Ultron fonctionne sur le téléphone en attendant.'
-                : 'Sur ton PC, ouvre Ultron, puis les paramètres, téléphone, appairage. Scanne le code affiché.'}
+                ? 'Le serveur ne répond pas. Ultron utilise le moteur du téléphone s’il est disponible.'
+                : 'Sélectionne le serveur Railway personnel ou scanne le QR code de ton PC.'}
           </p>
           <button className="jv-reset jv-go" onClick={p.onScan}>
             <ScanLine size={18} aria-hidden /> {paired ? 'Scanner un nouveau code' : 'Scanner le QR code'}
           </button>
-          <details>
+          <button className="jv-reset" type="button" onClick={() => p.onChange({ ...link, address: RAILWAY_URL, key: link.address === RAILWAY_URL ? link.key : '' })}>
+            Utiliser mon serveur Railway
+          </button>
+          <details open={link.address === RAILWAY_URL ? true : undefined}>
             <summary>Saisir manuellement</summary>
             <label>
-              Adresse du PC (Tailscale)
+              Adresse HTTPS du serveur ou PC
               <input {...field('address')} placeholder="https://my-pc.tail1234.ts.net" autoCapitalize="none" />
             </label>
             <label>
-              Clé d’appairage du PC
+              Clé d’appairage
               <input type="password" {...field('key')} />
             </label>
             <button className="jv-reset" onClick={() => p.onSave(link)}>Enregistrer et connecter</button>
           </details>
-          {paired && <button className="jv-reset" onClick={p.onForget}>Oublier ce PC et ses clés IA</button>}
+          {paired && <button className="jv-reset" onClick={p.onForget}>Oublier ce serveur et ses clés IA</button>}
         </>
       )}
       <p className="jv-hint">
         {clouds.length
-          ? `Sans le PC : ${clouds.join(', ')}${Object.values(pcKeys()).some(Boolean) ? ' (clés copiées depuis ton PC)' : ''}.`
-          : 'Sans PC, Ultron a besoin d’une clé IA gratuite ou de Gemma sur ce téléphone.'}
+          ? `Sans le serveur : ${clouds.join(', ')}${Object.values(pcKeys()).some(Boolean) ? ' (clés copiées depuis ton PC)' : ''}.`
+          : 'Sans serveur, installe Gemma pour utiliser Ultron sans clé API.'}
       </p>
       <button className="jv-reset jv-go" onClick={p.onSetup}><Sparkles size={18} aria-hidden /> Configurer le moteur IA</button>
       <details>
@@ -88,7 +91,7 @@ export function PhoneLinkSettings(p: {
           <input type="password" {...field('cloudKey')} />
         </label>
         <label>
-          Model
+          Modèle
           <input {...field('cloudModel')} autoCapitalize="none" />
         </label>
         <label>

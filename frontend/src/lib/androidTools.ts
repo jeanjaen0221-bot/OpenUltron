@@ -13,6 +13,16 @@ export function deviceCommand(raw: string): DeviceCommand | null {
   const text = raw.trim().replace(/[.!?]+$/, '').trim();
   const s = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const cmd = (action: string, value = '') => ({action, value});
+  if (/^(?:ouvre|affiche) (?:les )?(?:parametres|reglages)(?: du telephone)?$/.test(s)) return cmd('deviceSettings');
+  if (/^(?:ouvre|affiche) (?:les )?(?:parametres|reglages) (?:du )?wi[ -]?fi$/.test(s)) return cmd('wifiSettings');
+  if (/^(?:ouvre|affiche) (?:les )?(?:parametres|reglages) bluetooth$/.test(s)) return cmd('bluetoothSettings');
+  if (/^(?:ouvre|affiche) (?:les )?(?:parametres|reglages) (?:de (?:la )?)?batterie$/.test(s)) return cmd('batterySettings');
+  if (/^(?:ouvre|affiche) (?:les )?(?:parametres|reglages) (?:d.affichage|de l.ecran)$/.test(s)) return cmd('displaySettings');
+  const timer = s.match(/^(?:minuteur|(?:mets|lance|programme) un minuteur) (?:de |pour )?(\d{1,5})\s*(secondes?|minutes?|heures?)$/);
+  if (timer) {
+    const seconds = Number(timer[1]) * (timer[2].startsWith('heure') ? 3600 : timer[2].startsWith('minute') ? 60 : 1);
+    return seconds >= 1 && seconds <= 86400 ? cmd('timer', String(seconds)) : null;
+  }
   if (/^(?:quelle heure est.il|quelle heure est.il maintenant|donne moi l.heure|l.heure)$/.test(s)) return cmd('time');
   if (/^(?:niveau de batterie|batterie|combien de batterie)$/.test(s)) return cmd('battery');
   if (/^ouvre (?:mon |l.|le )?(?:agenda|calendrier)$/.test(s)) return cmd('calendarView');

@@ -51,6 +51,17 @@ class WakeService : Service() {
     private var errors = 0
     private var generation = 0
     private val tick = Runnable { listen() }
+    // Some vendor recognizers never deliver a final callback after interruption.
+    private val watchdog = Runnable {
+        if (active) {
+            generation++
+            recognizer?.cancel()
+            recognizer?.destroy()
+            recognizer = null
+            schedule(500)
+        }
+    }
+    private var speechId = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -86,9 +97,9 @@ class WakeService : Service() {
                     voiceReady = true
                     engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(id: String) {}
-                        override fun onDone(id: String) { handler.post { speaking = false; schedule() } }
+                        override fun onDone(id: String) { handler.post { if (id == "wake-$speechId") { speaking = false; schedule() } } }
                         @Deprecated("Deprecated in Java")
-                        override fun onError(id: String) { handler.post { speaking = false; schedule() } }
+                        override fun onError(id: String) { handler.post { if (id == "wake-$speechId") { speaking = false; schedule() } } }
                     })
                 }
             }
@@ -108,6 +119,7 @@ class WakeService : Service() {
 
     private fun schedule(delay: Long = 350) {
         handler.removeCallbacks(tick)
+        handler.removeCallbacks(watchdog)
         if (active) handler.postDelayed(tick, delay)
     }
 
@@ -124,11 +136,12 @@ class WakeService : Service() {
                 override fun onResults(results: Bundle) {
                     if (!active || epoch != generation) return
                     errors = 0
+                    if (!paused && !speaking && !remoteBusy) status = "À l’écoute de « $word »"
                     val text = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
                     if (paused || speaking || remoteBusy) {
                         if (barge && Regex("(?i)^" + Regex.escape(word) + "[,.!?\\s]+(?:stop|arr[eê]te|silence)[.!?]*$").matches(text)) {
                             interruption.set(true)
-                            if (speaking) { tts?.stop(); speaking = false }
+                            if (speaking) { speechId++; tts?.stop(); speaking = false }
                             if (remoteBusy) { remoteCancelled.set(true); connection?.disconnect() }
                         }
                         schedule(); return
@@ -157,8 +170,8 @@ class WakeService : Service() {
                         return
                     }
                     errors = if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) 0 else errors + 1
-                    if (errors >= 8) { status = "Reconnaissance interrompue : réactivez l'écoute."; stopSelf(); return }
-                    schedule((500L * (errors + 1)).coerceAtMost(5000))
+                    if (errors >= 8) status = "Reconnaissance interrompue : nouvelle tentative automatique."
+                    schedule((500L * (errors + 1).coerceAtMost(60)).coerceAtMost(30_000))
                 }
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
@@ -168,6 +181,7 @@ class WakeService : Service() {
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
+            handler.postDelayed(watchdog, 25_000)
             r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
@@ -175,13 +189,15 @@ class WakeService : Service() {
             })
         } catch (_: Exception) {
             errors++
-            if (errors >= 8) { status = "Reconnaissance indisponible."; stopSelf() } else schedule(2000)
+            status = "Reconnaissance momentanément indisponible : nouvelle tentative."
+            schedule((2000L * errors.coerceAtMost(15)).coerceAtMost(30_000))
         }
     }
 
     /** Whitelist only non-sensitive, local actions when the screen is locked. */
     private fun accept(command: String) {
-        if (hudVisible) { pending.set(command); return }
+        val locked = getSystemService(KeyguardManager::class.java).isDeviceLocked
+        if (hudVisible && !locked) { pending.set(command); return }
         val s = java.text.Normalizer.normalize(command.lowercase(), java.text.Normalizer.Form.NFD)
             .replace(Regex("\\p{M}+"), "").trim().trimEnd('.', '?', '!')
         val level = Regex("^(?:regle|mets) (?:le )?volume (?:a )?(\\d{1,3}) ?(?:%|pour cent)?$").matchEntire(s)
@@ -214,26 +230,24 @@ class WakeService : Service() {
         if (question.isBlank()) return
         remoteBusy = true
         remoteCancelled.set(false)
-        status = "Question au modèle local du PC"
+        status = "Question au modèle du serveur"
         Thread {
             var answer = ""
             try {
                 if (!active) return@Thread
-                val url = URL(remoteHub + "/v1/chat/completions")
+                val url = URL(remoteHub + "/v1/ultron/background/question")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
                     requestMethod = "POST"
                     connectTimeout = 8000
-                    readTimeout = 45000
+                    readTimeout = 130000
                     doOutput = true
                     setRequestProperty("Content-Type","application/json")
                     setRequestProperty("X-Ultron-Phone",remoteKey)
                 }
                 connection = conn
-                val messages = JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", "Réponds en français, brièvement. Tu n’as aucun outil et n’exécutes aucune action."))
-                    .put(JSONObject().put("role","user").put("content", question.take(1000)))
-                val body = JSONObject().put("model","qwen3.5:2b").put("messages",messages).put("stream",false).put("max_tokens",180)
+                val messages = JSONArray().put(JSONObject().put("role","user").put("content", question.take(1000)))
+                val body = JSONObject().put("messages",messages)
                 conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
                 if (conn.responseCode == 200) {
                     val raw = conn.inputStream.bufferedReader().use { reader ->
@@ -246,7 +260,7 @@ class WakeService : Service() {
                         }
                         result.toString()
                     }
-                    answer = JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?.optString("content").orEmpty().take(1200)
+                    answer = JSONObject(raw).optString("text").take(1200)
                 }
             } catch (_: Exception) { /* queue once instead of automatic retries */ }
             finally { connection?.disconnect(); connection = null }
@@ -270,9 +284,10 @@ class WakeService : Service() {
     private fun speakLocal(text: String) {
         if (!voiceReady) return
         speaking = true
-        if (tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "wake") != TextToSpeech.SUCCESS) speaking = false
+        val id = ++speechId
+        if (tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "wake-$id") != TextToSpeech.SUCCESS) speaking = false
         // Some TTS engines fail to issue a completion callback.
-        handler.postDelayed({ if (speaking) { speaking = false; schedule() } }, 15_000)
+        handler.postDelayed({ if (speaking && speechId == id) { speaking = false; schedule() } }, 60_000)
     }
 
     override fun onDestroy() {

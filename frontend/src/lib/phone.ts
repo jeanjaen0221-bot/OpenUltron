@@ -32,6 +32,7 @@ export type PhoneLink = {
   gemmaFirst: boolean;
 };
 
+export const RAILWAY_URL = 'https://ultron-api-production-ec00e336.up.railway.app';
 const LINK = 'ultron.phone';
 const QUEUE = 'ultron.phone.queue';
 const JOURNAL = 'ultron.phone.journal';
@@ -67,6 +68,7 @@ export function saveLink(l: PhoneLink): void {
 }
 
 let synced = false;
+let probe: { address: string; key: string; promise: Promise<boolean> } | null = null;
 export const isSynced = (): boolean => !onPhone() || synced;
 
 /** Prefix for Ultron API calls: '' on the PC, the PC's address on a synced phone. */
@@ -76,25 +78,30 @@ export const hub = (): string => (onPhone() && synced ? loadLink().address : '')
 export async function checkLink(): Promise<boolean> {
   if (!onPhone()) return true;
   const { address, key, standalone } = loadLink();
-  let ok = false;
-  if (address && key && !standalone) {
+  if (!address || !key || standalone) { synced = false; return false; }
+  if (probe?.address === address && probe.key === key) return probe.promise;
+  const promise = (async () => {
+    let ok = false;
     try {
       const r = await fetch(`${address}/v1/ultron/phone`, {
         headers: { 'X-Ultron-Phone': key },
-        signal: AbortSignal.timeout(3000),
+        signal: AbortSignal.timeout(6000),
       });
       ok = r.ok;
-    } catch {
-      ok = false;
+    } catch { /* disconnected */ }
+    const current = loadLink();
+    if (current.address !== address || current.key !== key || current.standalone) return false;
+    const was = synced;
+    synced = ok;
+    if (ok) {
+      void flushQueue();
+      if (!was) void copyPcKeys(address, key);
     }
-  }
-  const was = synced;
-  synced = ok;
-  if (ok) {
-    void flushQueue();
-    if (!was) void copyPcKeys(address, key);
-  }
-  return ok;
+    return ok;
+  })();
+  probe = { address, key, promise };
+  try { return await promise; }
+  finally { if (probe?.promise === promise) probe = null; }
 }
 
 // ------------------------------------------------------------- shared history

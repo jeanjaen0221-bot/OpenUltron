@@ -245,7 +245,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
         out.put("active", WakeService.active)
         out.put("status", WakeService.status)
         // Atomically consume only while the HUD explicitly polls for a request.
-        val consume = invoke.parseArgs(WakePollArgs::class.java).consume
+        val consume = invoke.parseArgs(WakePollArgs::class.java).consume && !activity.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked
         val next = if (consume) WakeService.pending.getAndSet(null) else null
         out.put("interrupted", WakeService.interruption.getAndSet(false))
         if (next != null) WakeService.paused = true
@@ -327,6 +327,17 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
                 when (args.action) {
                     "time" -> result = "Il est " + java.text.SimpleDateFormat("HH:mm", Locale.FRANCE).format(java.util.Date())
                     "battery" -> result = "Batterie à " + activity.getSystemService(android.os.BatteryManager::class.java).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) + " %."
+                    "deviceSettings" -> activity.startActivity(Intent(Settings.ACTION_SETTINGS))
+                    "wifiSettings" -> activity.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                    "bluetoothSettings" -> activity.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                    "batterySettings" -> activity.startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
+                    "displaySettings" -> activity.startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
+                    "timer" -> {
+                        val seconds = value.toIntOrNull() ?: 0
+                        require(seconds in 1..86400) { "Durée invalide" }
+                        activity.startActivity(Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, seconds).putExtra(AlarmClock.EXTRA_SKIP_UI, false).putExtra(AlarmClock.EXTRA_MESSAGE, "Ultron"))
+                        result = "Minuteur préparé. Vérifiez dans l’horloge."
+                    }
                     "calendarView" -> activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("content://com.android.calendar/time/" + System.currentTimeMillis())))
                     "volume" -> {
                         val level = value.toIntOrNull()?.coerceIn(0, 100) ?: throw IllegalArgumentException("Volume invalide")

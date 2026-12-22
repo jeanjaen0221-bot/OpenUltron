@@ -389,8 +389,19 @@ export function UltronPage() {
   useEffect(() => {
     void relink();
     if (!onPhone()) return;
-    const id = setInterval(() => void checkLink().then((ok) => setLinkState(ok ? 'synced' : 'standalone')), 15000);
-    return () => clearInterval(id);
+    let disposed = false;
+    const refresh = () => void checkLink().then((ok) => { if (!disposed) setLinkState(ok ? 'synced' : 'standalone'); });
+    const visible = () => { if (!document.hidden) refresh(); };
+    const id = setInterval(refresh, 15000);
+    window.addEventListener('online', refresh);
+    window.addEventListener('offline', refresh);
+    document.addEventListener('visibilitychange', visible);
+    return () => {
+      disposed = true; clearInterval(id);
+      window.removeEventListener('online', refresh);
+      window.removeEventListener('offline', refresh);
+      document.removeEventListener('visibilitychange', visible);
+    };
   }, [relink]);
   const [draft, setDraft] = useState('');
   // Owner lock: when on, only this window can change or restart Ultron.
@@ -977,7 +988,7 @@ export function UltronPage() {
       if (runId !== runIdRef.current) return;
       if (!isSynced() && !alone.length) {
         historyRef.current.pop();
-        say({ role: 'system', text: s.lang === 'fr-FR' ? 'Configure d’abord un moteur IA : relie ton PC, ajoute une clé API ou installe Gemma.' : 'I need a brain first: link your PC, add a free AI key, or use Gemma on this phone.' });
+        say({ role: 'system', text: s.lang === 'fr-FR' ? 'Configure d’abord un moteur IA : relie ton serveur ou PC, ou installe Gemma (sans clé API).' : 'I need a brain first: link your PC, add a free AI key, or use Gemma on this phone.' });
         setSetup('start');
         abortRef.current = null;
         return resume();
@@ -1063,13 +1074,17 @@ export function UltronPage() {
           if (runId !== runIdRef.current) return;
           if (full) break; // never splice a reply from two models
           // Insert the notice above the (still empty) reply line that deltas fill.
-          const note: Line = { role: 'system', text: `Cloud unavailable, using local model (${(e as Error).message}).` };
+          const note: Line = { role: 'system', text: onPhone() ? "Serveur indisponible : tentative avec un autre moteur." : `Cloud unavailable, using local model (${(e as Error).message}).` };
           setLog((l) => [...l.slice(0, -1), note, l[l.length - 1]]);
         }
       }
       // Phone without the PC: each of its brains in turn, until one answers.
       const reasons: string[] = [];
-      for (const route of full ? [] : alone) {
+      const fallback = !full && onPhone() && !alone.length && (await gemmaState()).state === 'ready'
+        ? phoneRoutes(loadLink(), pcKeys(), messages, image, true, { temperature: body.temperature, max_tokens: body.max_tokens }).filter(r => r.name === 'Gemma')
+        : alone;
+      if (runId !== runIdRef.current) return;
+      for (const route of full ? [] : fallback) {
         setLocal(route.name === 'Gemma');
         try {
           // Gemma gets the short rules and no worked example: every word costs it time.
@@ -1079,7 +1094,7 @@ export function UltronPage() {
             feed(delta);
           }
           if (full) break;
-          reasons.push(`${route.name} had no answer.`);
+          reasons.push(`${route.name} n’a pas répondu.`);
         } catch (e) {
           if (runId !== runIdRef.current) return;
           if (full) break; // never splice a reply from two models
@@ -1095,7 +1110,7 @@ export function UltronPage() {
         // (Real failures never come back empty: they say sorry or use the local model.)
         historyRef.current.pop();
         if (!isSynced()) setLog((l) => l.slice(0, -1)); // standalone: keep the note saying why
-        else setLog((l) => [...l.slice(0, -2), { role: 'system', text: `Ignored “${text}” (my own voice).` }]);
+        else setLog((l) => [...l.slice(0, -2), { role: 'system', text: onPhone() ? `« ${text} » ignoré (ma propre voix).` : `Ignored “${text}” (my own voice).` }]);
       }
       if (full) paintReply();
       speak(pending);
@@ -2087,10 +2102,10 @@ export function UltronPage() {
       )}
       {showSettings && (
         <div className="jv-scrim" onClick={() => setShowSettings(false)}>
-          <aside className="jv-drawer" role="dialog" aria-label="Ultron settings" onClick={(e) => e.stopPropagation()}>
+          <aside className="jv-drawer" role="dialog" aria-label={onPhone() ? "Paramètres Ultron" : "Ultron settings"} onClick={(e) => e.stopPropagation()}>
             <div className="jv-drawer-head">
               <h2>{onPhone() ? "Paramètres" : "Settings"}</h2>
-              <button className="jv-icon" onClick={() => setShowSettings(false)} aria-label="Close settings">
+              <button className="jv-icon" onClick={() => setShowSettings(false)} aria-label={onPhone() ? "Fermer les paramètres" : "Close settings"}>
                 <X size={18} />
               </button>
             </div>
@@ -2248,7 +2263,7 @@ export function UltronPage() {
               <legend>Écoute permanente hors ligne</legend>
               <label>Mot d’activation<input value={wakeName} disabled={wakeActive} maxLength={40} onChange={e => { setWakeName(e.target.value); localStorage.setItem('ultron.wakeName', e.target.value); }} /></label>
               <label className="jv-check"><input type="checkbox" checked={settings.bargeIn} disabled={wakeActive} onChange={e => update({bargeIn:e.target.checked})} /> Interrompre en disant le mot d’activation puis « stop » (casque recommandé).</label>
-              <label className="jv-check"><input type="checkbox" checked={wakeRemote} disabled={wakeActive} onChange={e => { setWakeRemote(e.target.checked); localStorage.setItem('ultron.wakeRemote', String(e.target.checked)); }} /> Questions IA écran verrouillé via le PC lié (HTTPS, modèle local, sans outils).</label>
+              <label className="jv-check"><input type="checkbox" checked={wakeRemote} disabled={wakeActive} onChange={e => { setWakeRemote(e.target.checked); localStorage.setItem('ultron.wakeRemote', String(e.target.checked)); }} /> Questions générales écran verrouillé via le serveur lié (HTTPS, sans historique ni outils).</label>
               <button className="jv-reset" type="button" onClick={() => void toggleWake()}>{wakeActive ? 'Arrêter l’écoute permanente' : 'Activer l’écoute permanente'}</button>
               <p className="jv-hint">{wakeStatus}. Le microphone reste actif avec notification. Heure, batterie, volume et pause média fonctionnent localement ; les autres commandes reçues écran verrouillé attendent la réouverture d’Ultron. Android doit disposer de la reconnaissance vocale locale.</p>
               <p className="jv-hint">Commandes locales : ouvre Gmail, appelle 047…, prépare un SMS, règle le volume à 50 %, alarme à 7 h 30, ouvre contacts.</p>

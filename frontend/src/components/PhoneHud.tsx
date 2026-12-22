@@ -91,7 +91,7 @@ export function PhoneHud(p: {
       <header className="ph-top">
         <div className="ph-id">
           <b>ULTRON</b>
-          <span className={p.linked ? 'on' : ''}>{p.linked ? 'Connecté au PC' : 'Autonome'}</span>
+          <span className={p.linked ? 'on' : ''}>{p.linked ? 'Serveur connecté' : 'Autonome'}</span>
         </div>
         <button className="ph-ico" onClick={p.onLook} aria-label={p.look === 'orb' ? 'Afficher l’humanoïde' : 'Afficher l’orbe'}>
           {p.look === 'orb' ? <PersonStanding size={22} /> : <Orbit size={22} />}

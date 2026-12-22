@@ -168,7 +168,7 @@ export function PhoneVision({ cam, onCam, onExit, onAsk }: { cam: Cam; onCam: (c
           ref={s === 'back' ? back : front}
           className={cls(s)}
           onClick={() => cam === 'both' && big !== s && setBig(s)}
-          aria-label={`${s} camera`}
+          aria-label={s === "front" ? "Caméra avant" : "Caméra arrière"}
           muted
           playsInline
         />
