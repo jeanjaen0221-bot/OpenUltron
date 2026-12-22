@@ -1,0 +1,95 @@
+name: Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android.yml'
+      - 'android/**'
+      - 'frontend/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK and NDK
+        shell: bash
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" "platform-tools" "platforms;android-37" "ndk;27.2.12479018"
+          java -version
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: |
+          npm install --global npm@11.19.0
+          node --version
+          npm --version
+          npm ci
+
+      - name: Build shared frontend
+        working-directory: frontend
+        run: npm run build:tauri
+
+      - name: Build debug APK (ARM64)
+        working-directory: android
+        shell: bash
+        run: |
+          chmod +x src-tauri/gen/android/gradlew
+          ../frontend/node_modules/.bin/tauri android build --apk --debug --target aarch64
+
+      - name: Collect APK and checksum
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          mapfile -t apks < <(find android/src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' -print)
+          if [ "${#apks[@]}" -ne 1 ]; then
+            printf 'Expected one APK; found %s\n' "${#apks[@]}" >&2
+            printf '%s\n' "${apks[@]}" >&2
+            exit 1
+          fi
+          cp "${apks[0]}" artifacts/OpenUltron-android-arm64-debug.apk
+          cd artifacts
+          sha256sum OpenUltron-android-arm64-debug.apk > SHA256SUMS.txt
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: OpenUltron-android-arm64-debug
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14
