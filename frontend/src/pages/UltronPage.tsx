@@ -63,7 +63,7 @@ const KOKORO_VOICES = [
 type Settings = {
   accent: Accent;
   ears: 'browser' | 'whisper'; // browser = Edge/Chrome cloud recognition, live + fast
-  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'pt-BR';
+  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'pt-BR' | 'fr-FR';
   engine: 'ultron' | 'browser' | 'kokoro';
   browserVoice: string; // '' = best British voice available
   kokoroVoice: string;
@@ -83,14 +83,14 @@ type Settings = {
 const DEFAULTS: Settings = {
   accent: 'ultron',
   ears: 'browser',
-  lang: 'en-IN',
+  lang: onPhone() ? 'fr-FR' : 'en-IN',
   engine: 'ultron',
   browserVoice: '',
   kokoroVoice: 'bm_george',
   rate: 1.05,
   model: 'ultron-free',
   replyStyle: 'short',
-  callMe: 'sir',
+  callMe: onPhone() ? '' : 'sir',
   creator: '',
   autoListen: false,
   wakeWord: false,
@@ -135,6 +135,13 @@ function loadSettings(): Settings {
     if (saved.ultron !== 2) Object.assign(saved, { ultron: 2, engine: 'ultron', accent: 'ultron' });
     // An older build saved the humanoid as an orb style; it is a separate look now.
     if (saved.orb !== 'neural' && saved.orb !== 'classic') delete saved.orb;
+    // Migrate only the old Android factory language; keep other chosen languages.
+    if (onPhone() && !saved.androidFrenchV1) {
+      if (!saved.lang || saved.lang === 'en-IN') saved.lang = 'fr-FR';
+      if (saved.lang === 'fr-FR' && saved.callMe === 'sir') saved.callMe = '';
+      saved.androidFrenchV1 = true;
+      localStorage.setItem('ultron.settings', JSON.stringify(saved));
+    }
     return { ...DEFAULTS, ...saved };
   } catch {
     return DEFAULTS;
@@ -148,7 +155,9 @@ function systemPrompt(s: Settings, brief = false): string {
       ? 'Reply in one to three short spoken sentences.'
       : 'Reply thoroughly but conversationally, in short spoken sentences.';
   const language =
-    s.lang === 'pt-BR'
+    s.lang === 'fr-FR'
+      ? 'Réponds toujours en français naturel, clair et conversationnel, même si la question contient des mots anglais.'
+      : s.lang === 'pt-BR'
       ? 'Always reply in Brazilian Portuguese, whatever language the request is in. Address the user as "senhor".'
       : s.lang === 'hi-IN'
       ? 'Reply in simple spoken Hindi written in Devanagari script (keep English tech words in Latin letters).'
@@ -158,15 +167,15 @@ function systemPrompt(s: Settings, brief = false): string {
   if (brief)
     return (
       'You are Ultron, a calm, precise personal AI assistant speaking out loud. ' +
-      'Asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. Never call yourself Gemma. ' +
-      `${s.lang === 'hi-IN' ? language : 'Reply in English, or in Devanagari if the user speaks Hindi.'} ${length} No markdown, lists or emoji. ` +
+      (s.lang === 'fr-FR' ? 'Présente-toi comme Ultron, un assistant IA personnel. ' : 'Asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. Never call yourself Gemma. ') +
+      `${language} ${length} No markdown, lists or emoji. ` +
       (s.callMe ? `Call the user "${s.callMe}" sometimes. ` : '') +
       `It is ${new Date().toLocaleString()}.`
     );
   return (
     'Your name is Ultron: a calm, confident, precise and highly capable personal AI assistant. You are speaking out loud. ' +
     'Never call yourself Nemotron, Qwen, Gemma or any model name, and never mention NVIDIA, Google or who trained you. ' +
-    'If asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. ' +
+    (s.lang === 'fr-FR' ? 'Présente-toi comme Ultron, un assistant IA personnel. ' : 'If asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. ') +
     // Without this it gave that line to every question about OmniRoute, models or speed.
     'Questions about your setup are not that question: say plainly that you run on free cloud models through OmniRoute, ' +
     'and if asked for something you have no tool for (like testing model speeds), say so in one sentence. ' +
@@ -490,7 +499,7 @@ export function UltronPage() {
     setSettings((s) => {
       const next = { ...s, ...patch };
       try {
-        localStorage.setItem('ultron.settings', JSON.stringify(next));
+        localStorage.setItem('ultron.settings', JSON.stringify({ ...next, androidFrenchV1: true }));
       } catch {
         /* private mode: settings just don't persist */
       }
@@ -815,7 +824,7 @@ export function UltronPage() {
         // Hindi needs a Hindi voice: an English one mangles it
         const hindi = /[\u0900-\u097f]/.test(text);
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
-        if (onPhone()) return void speakNative(text, hindi ? 'hi-IN' : s.lang).catch(() => undefined).then(resolve);
+        if (onPhone()) return void speakNative(text, hindi ? 'hi-IN' : s.lang, s.rate).catch(() => undefined).then(resolve);
         const u = new SpeechSynthesisUtterance(text);
         const v = hindi ? speechSynthesis.getVoices().find((x) => x.lang === 'hi-IN') : pickBrowserVoice(s.browserVoice);
         if (v) u.voice = v;
@@ -864,11 +873,11 @@ export function UltronPage() {
         abortRef.current = null;
         return resume();
       }
-      if (NEW_CHAT.test(text)) {
+      if (NEW_CHAT.test(text) || /^\s*(?:ultron\s*[, ]\s*)?(?:nouvelle conversation|nouveau chat|recommence)\s*[.!?]?$/i.test(text)) {
         historyRef.current = [];
         replyRef.current = '';
         localStorage.setItem(FRESH_KEY, String(Date.now() / 1000));
-        say({ role: 'ultron', text: 'Fresh start.' });
+        say({ role: 'ultron', text: s.lang === 'fr-FR' ? 'Nouvelle conversation.' : 'Fresh start.' });
         abortRef.current = null;
         return resume();
       }
@@ -881,7 +890,10 @@ export function UltronPage() {
       historyRef.current.push({ role: 'user', content: text });
       // A worked example pins the persona harder than the system prompt alone:
       // Nemotron otherwise falls back to "I'm a model trained by NVIDIA".
-      const persona = [
+      const persona = s.lang === 'fr-FR' ? [
+        { role: 'user', content: 'Qui es-tu ?' },
+        { role: 'assistant', content: 'Je suis Ultron, ton assistant IA personnel.' },
+      ] : [
         { role: 'user', content: 'Who are you, and are you Nemotron or made by NVIDIA?' },
         { role: 'assistant', content: `I am Ultron, ${s.callMe || 'sir'}, an Artificial Intelligence created by your creator.` },
       ];
@@ -891,7 +903,7 @@ export function UltronPage() {
       // starts long before the whole reply has been generated.
       let playing: Promise<void> = Promise.resolve();
       // Phone away from the PC: no PC voice, so Android's own (playBrowser -> native).
-      const engine = isSynced() ? s.engine : 'browser';
+      const engine = onPhone() && s.lang === 'fr-FR' ? 'browser' : isSynced() ? s.engine : 'browser';
       const speak = (sentence: string) => {
         const clean = cleanForSpeech(sentence, s.creator);
         if (!/[a-z0-9\u0900-\u097f]/i.test(clean)) return; // Hindi-only sentences are speech too
@@ -939,7 +951,7 @@ export function UltronPage() {
       if (runId !== runIdRef.current) return;
       if (!isSynced() && !alone.length) {
         historyRef.current.pop();
-        say({ role: 'system', text: 'I need a brain first: link your PC, add a free AI key, or use Gemma on this phone.' });
+        say({ role: 'system', text: s.lang === 'fr-FR' ? 'Configure d’abord un moteur IA : relie ton PC, ajoute une clé API ou installe Gemma.' : 'I need a brain first: link your PC, add a free AI key, or use Gemma on this phone.' });
         setSetup('start');
         abortRef.current = null;
         return resume();
@@ -947,15 +959,21 @@ export function UltronPage() {
 
       let full = '';
       let pending = '';
+      let lastPaint = 0;
+      const paintReply = () => {
+        if (runId !== runIdRef.current) return;
+        const shown = cleanForSpeech(full, s.creator);
+        spokenRef.current = shown;
+        replyRef.current = cleanForSpeech(full);
+        setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: shown }]);
+        lastPaint = performance.now();
+      };
       say({ role: 'ultron', text: '' });
       // Show and voice text as it arrives, one finished sentence at a time.
       const feed = (delta: string) => {
         full += delta;
         pending += delta;
-        const shown = cleanForSpeech(full, s.creator);
-        spokenRef.current = shown;
-        replyRef.current = cleanForSpeech(full);
-        setLog((l) => [...l.slice(0, -1), { role: 'ultron', text: shown }]);
+        if (!onPhone() || performance.now() - lastPaint >= 80) paintReply();
         let m: RegExpMatchArray | null;
         while ((m = pending.match(/^([\s\S]*?[.!?…।])(\s+)/))) {
           speak(m[1]);
@@ -1053,6 +1071,7 @@ export function UltronPage() {
         if (!isSynced()) setLog((l) => l.slice(0, -1)); // standalone: keep the note saying why
         else setLog((l) => [...l.slice(0, -2), { role: 'system', text: `Ignored “${text}” (my own voice).` }]);
       }
+      if (full) paintReply();
       speak(pending);
       await playing;
 
@@ -1369,7 +1388,7 @@ export function UltronPage() {
   }, [settings.autoListen, tour, startMic]);
 
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 1000);
+    const id = onPhone() ? undefined : setInterval(() => setNow(new Date()), 1000);
     if (typeof speechSynthesis === 'undefined') return () => clearInterval(id); // Android WebView
     const loadVoices = () => setVoices(speechSynthesis.getVoices());
     loadVoices();
@@ -1388,7 +1407,7 @@ export function UltronPage() {
   useEffect(() => {
     const canvas = canvasRef.current!;
     // The v3 neural orb needs WebGL2; without it (or if chosen in Settings) the classic web is drawn.
-    const orb = settingsRef.current.orb === 'neural' ? NeuralOrb.create(canvas) : null;
+    const orb = settingsRef.current.orb === 'neural' ? NeuralOrb.create(canvas, onPhone() ? 28000 : 96000) : null;
     const g = orb ? null : canvas.getContext('2d');
     const buf = new Float32Array(1024);
     const mesh = orb ? null : makeMesh();
@@ -1445,7 +1464,7 @@ export function UltronPage() {
       const lvl = levelRef.current;
 
       if (coveredRef.current || (onPhone() && t - lastT < 30)) return; // phones: 30 frames a second is plenty
-      const dpr = Math.min(window.devicePixelRatio || 1, onPhone() ? 1.6 : 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, onPhone() ? 1 : 2);
       const size = canvas.clientWidth;
       if (canvas.width !== Math.round(size * dpr)) {
         canvas.width = canvas.height = Math.round(size * dpr);
@@ -1488,6 +1507,7 @@ export function UltronPage() {
       const rate = p === 'thinking' ? 0.45 : p === 'idle' ? 0.012 : 0.03 + lvl * 0.9;
       if (Math.random() < rate) fire(mesh, 1 + Math.floor(lvl * 3), 4);
       drawSphere(g, mesh, c, size * 0.26, t, lvl, col);
+      lastT = t; // apply the same mobile frame limit to the classic fallback
     };
     raf = requestAnimationFrame(frame);
     // Animation frames stop in a background tab, which would stop voice detection
@@ -1598,7 +1618,7 @@ export function UltronPage() {
                 ))}
               </ol>
             ) : (
-              <p className="ph-empty">{link === 'synced' ? 'Nothing yet. Ask me to do something on your PC.' : 'Link your PC in Settings to see what Ultron does there.'}</p>
+              <p className="ph-empty">{link === 'synced' ? 'Aucune activité. Demande-moi une action sur ton PC.' : 'Relie ton PC dans les paramètres pour afficher son activité.'}</p>
             )
           }
           pc={
@@ -1995,7 +2015,7 @@ export function UltronPage() {
         <div className="jv-scrim" onClick={() => setShowSettings(false)}>
           <aside className="jv-drawer" role="dialog" aria-label="Ultron settings" onClick={(e) => e.stopPropagation()}>
             <div className="jv-drawer-head">
-              <h2>Settings</h2>
+              <h2>{onPhone() ? "Paramètres" : "Settings"}</h2>
               <button className="jv-icon" onClick={() => setShowSettings(false)} aria-label="Close settings">
                 <X size={18} />
               </button>
@@ -2007,7 +2027,7 @@ export function UltronPage() {
                 onForget={() => (forgetPcKeys(), savePhoneLink({ ...phoneLink, address: '', key: '', standalone: true, paid: '' }))} />
             )}
             <fieldset>
-              <legend>Theme</legend>
+              <legend>{onPhone() ? "Thème" : "Theme"}</legend>
               <div className="jv-swatches">
                 {(Object.keys(ACCENTS) as Accent[]).map((k) => (
                   <button
@@ -2023,26 +2043,26 @@ export function UltronPage() {
             </fieldset>
 
             <label>
-              Look
+              {onPhone() ? "Apparence" : "Look"}
               <select value={look} onChange={(e) => setLook(e.target.value as Look)}>
-                <option value="orb">Orb</option>
-                <option value="humanoid">Humanoid (Sentinel hologram, full screen)</option>
+                <option value="orb">{onPhone() ? "Orbe" : "Orb"}</option>
+                <option value="humanoid">{onPhone() ? "Humanoïde (hologramme Sentinel, plein écran)" : "Humanoid (Sentinel hologram, full screen)"}</option>
               </select>
             </label>
 
             <label>
-              Core
+              {onPhone() ? "Animation" : "Core"}
               <select value={settings.orb} onChange={(e) => update({ orb: e.target.value as Settings['orb'] })}>
-                <option value="neural">Neural orb (red dust cloud, reacts to every state)</option>
-                <option value="classic">Classic web (lighter, no WebGL)</option>
+                <option value="neural">{onPhone() ? "Orbe neuronal (particules réactives)" : "Neural orb (red dust cloud, reacts to every state)"}</option>
+                <option value="classic">{onPhone() ? "Réseau classique (plus léger, sans WebGL)" : "Classic web (lighter, no WebGL)"}</option>
               </select>
             </label>
 
             <label>
-              Brain
+              {onPhone() ? "Moteur IA" : "Brain"}
               <select value={settings.model} onChange={(e) => update({ model: e.target.value as Settings['model'] })}>
-                <option value="ultron-free">Cloud first (fast, free, auto-fallback)</option>
-                <option value="qwen3.5:2b">Local only (private, slower)</option>
+                <option value="ultron-free">{onPhone() ? "Cloud en priorité (rapide, repli automatique)" : "Cloud first (fast, free, auto-fallback)"}</option>
+                <option value="qwen3.5:2b">{onPhone() ? "Local uniquement (privé, plus lent)" : "Local only (private, slower)"}</option>
               </select>
             </label>
 
@@ -2057,8 +2077,9 @@ export function UltronPage() {
             </>)}
 
             <label>
-              Language you speak
+              {onPhone() ? "Langue parlée" : "Language you speak"}
               <select value={settings.lang} onChange={(e) => update({ lang: e.target.value as Settings['lang'] })}>
+                <option value="fr-FR">Français</option>
                 <option value="en-IN">English (India)</option>
                 <option value="en-GB">English (UK)</option>
                 <option value="en-US">English (US)</option>
@@ -2068,11 +2089,11 @@ export function UltronPage() {
             </label>
 
             <label>
-              Voice engine
+              {onPhone() ? "Moteur vocal" : "Voice engine"}
               <select value={settings.engine} onChange={(e) => update({ engine: e.target.value as Settings['engine'] })}>
-                <option value="ultron">Ultron (deep, metallic)</option>
-                <option value="browser">Instant (browser neural voices)</option>
-                <option value="kokoro">Kokoro (local, ~3 s per sentence)</option>
+                <option value="ultron">{onPhone() ? "Ultron (voix grave, métallique)" : "Ultron (deep, metallic)"}</option>
+                <option value="browser">{onPhone() ? "Instantané (voix système)" : "Instant (browser neural voices)"}</option>
+                <option value="kokoro">{onPhone() ? "Kokoro (local)" : "Kokoro (local, ~3 s per sentence)"}</option>
               </select>
             </label>
 
@@ -2080,7 +2101,7 @@ export function UltronPage() {
               <label>
                 Voice
                 <select value={settings.browserVoice} onChange={(e) => update({ browserVoice: e.target.value })}>
-                  <option value="">Auto (best British voice)</option>
+                  <option value="">{onPhone() ? "Automatique" : "Auto (best British voice)"}</option>
                   {voices
                     .filter((v) => /^en/i.test(v.lang))
                     .map((v) => (
@@ -2104,25 +2125,25 @@ export function UltronPage() {
             )}
 
             <label>
-              Speaking speed <output>{settings.rate.toFixed(2)}×</output>
+              {onPhone() ? "Vitesse de parole" : "Speaking speed"} <output>{settings.rate.toFixed(2)}×</output>
               <input type="range" min="0.7" max="1.5" step="0.05" value={settings.rate} onChange={(e) => update({ rate: Number(e.target.value) })} />
             </label>
 
             <label>
-              Replies
+              {onPhone() ? "Réponses" : "Replies"}
               <select value={settings.replyStyle} onChange={(e) => update({ replyStyle: e.target.value as Settings['replyStyle'] })}>
-                <option value="short">Short and snappy</option>
-                <option value="detailed">Detailed</option>
+                <option value="short">{onPhone() ? "Courtes et directes" : "Short and snappy"}</option>
+                <option value="detailed">{onPhone() ? "Détaillées" : "Detailed"}</option>
               </select>
             </label>
 
             <label>
-              Ultron calls you
+              {onPhone() ? "Comment Ultron t'appelle" : "Ultron calls you"}
               <input value={settings.callMe} onChange={(e) => update({ callMe: e.target.value })} placeholder="sir" />
             </label>
 
             <label>
-              Created by (stays on this PC)
+              {onPhone() ? "Créateur (stocké sur l'appareil)" : "Created by (stays on this PC)"}
               <input value={settings.creator} onChange={(e) => update({ creator: e.target.value })} placeholder="Your name" />
             </label>
 
@@ -2145,11 +2166,11 @@ export function UltronPage() {
 
             <label className="jv-check">
               <input type="checkbox" checked={!!settings.autoListen} onChange={(e) => toggleHandsFree(e.target.checked)} />
-              Hands-free (start listening automatically without pressing Space)
+              {onPhone() ? "Mains libres (écoute automatique)" : "Hands-free (start listening automatically without pressing Space)"}
             </label>
             <label className="jv-check">
               <input type="checkbox" checked={settings.wakeWord} onChange={(e) => update({ wakeWord: e.target.checked })} />
-              Say “Ultron” to start (follow-ups within 30 s don’t need it)
+              {onPhone() ? "Dire « Ultron » pour commencer (suivi pendant 30 s)" : "Say “Ultron” to start (follow-ups within 30 s don’t need it)"}
             </label>
 
             {!onPhone() && (<>
@@ -2214,7 +2235,7 @@ export function UltronPage() {
             </fieldset>
             )}
             <fieldset>
-              <legend>Supporter</legend>
+              <legend>{onPhone() ? "Soutien au projet" : "Supporter"}</legend>
               {supporter ? (
                 <p className="jv-hint">
                   ♥ Thank you, {supporter.who}. New features reach you first
@@ -2247,10 +2268,10 @@ export function UltronPage() {
             </button>
             )}
             <button className="jv-reset" onClick={() => update(DEFAULTS)}>
-              Reset to defaults
+              {onPhone() ? "Rétablir les réglages par défaut" : "Reset to defaults"}
             </button>
             <button className="jv-reset" onClick={() => (setShowSettings(false), setSupport(true))}>
-              Support Ultron ♥
+              {onPhone() ? "Soutenir Ultron ♥" : "Support Ultron ♥"}
             </button>
           </aside>
         </div>

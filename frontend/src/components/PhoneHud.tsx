@@ -12,7 +12,7 @@ type Phase = 'idle' | 'listening' | 'thinking' | 'speaking';
 type Line = { role: 'user' | 'ultron' | 'system'; text: string };
 export type Sheet = 'chat' | 'activity' | 'pc';
 
-const IDEAS = ['Plan my day', 'What’s in the news today?', 'Explain something new to me'];
+const IDEAS = ['Planifie ma journée', 'Quelles sont les actualités ?', 'Apprends-moi quelque chose'];
 
 /** Android's back button closes the top layer (settings, sheet, camera) before leaving the app. */
 export function useBack(open: boolean, closeTop: () => void) {
@@ -27,7 +27,7 @@ export function useBack(open: boolean, closeTop: () => void) {
 
 function greeting(name: string) {
   const h = new Date().getHours();
-  return `Good ${h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'}${name ? `, ${name}` : ''}`;
+  return `${h < 18 ? 'Bonjour' : 'Bonsoir'}${name ? `, ${name}` : ''}`;
 }
 
 export function PhoneHud(p: {
@@ -68,7 +68,7 @@ export function PhoneHud(p: {
   const waiting = phase === 'thinking' && !(last?.role === 'ultron' && last.text);
   const head = p.heard || (waiting ? asked : talked && reply ? reply : p.vision ? '' : greeting(p.callMe));
   const size = head.length < 70 ? 'l' : head.length < 190 ? 'm' : 's';
-  const state = { idle: 'Tap the core to talk', listening: 'Listening', thinking: p.local ? 'Thinking on this phone. The first answer takes the longest.' : 'Thinking', speaking: 'Speaking' }[phase];
+  const state = { idle: 'Touche l’orbe pour parler', listening: 'À l’écoute', thinking: p.local ? 'Réflexion sur ce téléphone. La première réponse peut prendre du temps.' : 'Réflexion', speaking: 'Je parle' }[phase];
   const busy = phase === 'thinking' || phase === 'speaking';
   const typed = !!p.draft.trim();
   const note = last?.role === 'system' ? last.text : '';
@@ -89,20 +89,20 @@ export function PhoneHud(p: {
       <header className="ph-top">
         <div className="ph-id">
           <b>ULTRON</b>
-          <span className={p.linked ? 'on' : ''}>{p.linked ? 'Linked to your PC' : 'Standalone'}</span>
+          <span className={p.linked ? 'on' : ''}>{p.linked ? 'Connecté au PC' : 'Autonome'}</span>
         </div>
-        <button className="ph-ico" onClick={p.onLook} aria-label={p.look === 'orb' ? 'Show the humanoid' : 'Show the orb'}>
+        <button className="ph-ico" onClick={p.onLook} aria-label={p.look === 'orb' ? 'Afficher l’humanoïde' : 'Afficher l’orbe'}>
           {p.look === 'orb' ? <PersonStanding size={22} /> : <Orbit size={22} />}
         </button>
-        <button className="ph-ico" onClick={() => p.onSheet('chat')} aria-label="Chat and activity">
+        <button className="ph-ico" onClick={() => p.onSheet('chat')} aria-label="Discussion et activité">
           <MessageSquareText size={22} />
         </button>
-        <button className="ph-ico" onClick={p.onSettings} aria-label="Settings">
+        <button className="ph-ico" onClick={p.onSettings} aria-label="Paramètres">
           <Settings2 size={22} />
         </button>
       </header>
 
-      <button className="ph-core" onClick={p.onCore} aria-label={phase === 'idle' ? 'Start talking' : phase === 'listening' ? 'Stop listening' : 'Interrupt'}>
+      <button className="ph-core" onClick={p.onCore} aria-label={phase === 'idle' ? 'Commencer à parler' : phase === 'listening' ? 'Arrêter l’écoute' : 'Interrompre'}>
         <svg viewBox="0 0 400 400" aria-hidden>
           <circle cx="200" cy="200" r="190" strokeWidth="6" strokeDasharray="1 8.95" />
           <circle cx="200" cy="200" r="176" strokeWidth="1.5" strokeDasharray="120 1000" className="arc" />
@@ -120,21 +120,21 @@ export function PhoneHud(p: {
 
       {!talked && !p.vision && (
         <div className="ph-ideas">
-          <button onClick={p.onVision}><Camera size={16} aria-hidden /> Ask about what you see</button>
+          <button onClick={p.onVision}><Camera size={16} aria-hidden /> Pose une question sur ce que tu vois</button>
           {IDEAS.map((i) => <button key={i} onClick={() => p.onAsk(i)}>{i}</button>)}
         </div>
       )}
 
       <form className={`ph-dock ph-dock-${phase}`} onSubmit={submit}>
-        <button type="button" className={`ph-ico ${p.vision ? 'on' : ''}`} onClick={p.onVision} aria-pressed={p.vision} aria-label={p.vision ? 'Close the camera' : 'Open the camera'}>
+        <button type="button" className={`ph-ico ${p.vision ? 'on' : ''}`} onClick={p.onVision} aria-pressed={p.vision} aria-label={p.vision ? 'Fermer la caméra' : 'Ouvrir la caméra'}>
           <Camera size={22} />
         </button>
-        <label className="sr-only" htmlFor="ph-input">Message Ultron</label>
-        <input id="ph-input" value={p.draft} onChange={(e) => p.onDraft(e.target.value)} placeholder={p.vision ? 'Ask about this' : 'Ask Ultron'} autoComplete="off" enterKeyHint="send" />
+        <label className="sr-only" htmlFor="ph-input">Écrire à Ultron</label>
+        <input id="ph-input" value={p.draft} onChange={(e) => p.onDraft(e.target.value)} placeholder={p.vision ? 'Pose ta question' : 'Écris à Ultron'} autoComplete="off" enterKeyHint="send" />
         {typed ? (
-          <button type="submit" className="ph-go" aria-label="Send"><ArrowUp size={24} /></button>
+          <button type="submit" className="ph-go" aria-label="Envoyer"><ArrowUp size={24} /></button>
         ) : (
-          <button type="button" className="ph-go" onClick={p.onCore} aria-label={busy ? 'Stop' : phase === 'listening' ? 'Stop listening' : 'Talk'}>
+          <button type="button" className="ph-go" onClick={p.onCore} aria-label={busy ? 'Arrêter' : phase === 'listening' ? 'Arrêter l’écoute' : 'Parler'}>
             {busy ? <Square size={18} fill="currentColor" /> : phase === 'listening' ? <span className="ph-bars" aria-hidden><i /><i /><i /><i /></span> : <Mic size={24} />}
           </button>
         )}
@@ -142,23 +142,23 @@ export function PhoneHud(p: {
 
       {p.sheet && (
         <div className="ph-scrim" onClick={() => p.onSheet(null)}>
-          <section className="ph-sheet" role="dialog" aria-label="Chat and activity" onClick={(e) => e.stopPropagation()}>
+          <section className="ph-sheet" role="dialog" aria-label="Discussion et activité" onClick={(e) => e.stopPropagation()}>
             <header>
               <div className="ph-tabs" role="tablist">
                 {(['chat', 'activity', 'pc'] as const).map((t) => (
                   <button key={t} role="tab" aria-selected={p.sheet === t} onClick={() => p.onSheet(t)}>
-                    {{ chat: 'Chat', activity: 'Activity', pc: 'My PC' }[t]}
+                    {{ chat: 'Discussion', activity: 'Activité', pc: 'Mon PC' }[t]}
                   </button>
                 ))}
               </div>
-              <button className="ph-ico" onClick={() => p.onSheet(null)} aria-label="Close"><X size={22} /></button>
+              <button className="ph-ico" onClick={() => p.onSheet(null)} aria-label="Fermer"><X size={22} /></button>
             </header>
             <div className="ph-body" ref={chatRef} role="tabpanel">
               {p.sheet === 'chat' &&
                 (log.length ? (
                   log.map((l, i) => <p key={i} className={`ph-msg ph-${l.role}`}>{l.text || '···'}</p>)
                 ) : (
-                  <p className="ph-empty">Your chats with Ultron show up here.</p>
+                  <p className="ph-empty">Tes conversations avec Ultron apparaissent ici.</p>
                 ))}
               {p.sheet === 'activity' && p.activity}
               {p.sheet === 'pc' && p.pc}
@@ -182,11 +182,11 @@ const CSS = `
 .ph>*{position:relative}
 .ph-aura{position:absolute!important;inset:0;z-index:-1;pointer-events:none;overflow:hidden;transition:opacity .8s;opacity:.55}
 .ph-aura::before,.ph-aura::after{content:"";position:absolute;width:130vw;height:62vh;left:-15vw;bottom:-34vh;border-radius:50%;will-change:transform;
-  background:radial-gradient(closest-side,color-mix(in srgb,var(--acc) 62%,transparent),transparent);animation:ph-drift 13s ease-in-out infinite alternate}
-.ph-aura::after{width:90vw;height:44vh;left:35vw;bottom:-26vh;background:radial-gradient(closest-side,color-mix(in srgb,var(--warm) 42%,transparent),transparent);animation:ph-drift 9s ease-in-out infinite alternate-reverse}
+  background:radial-gradient(closest-side,color-mix(in srgb,var(--acc) 62%,transparent),transparent);animation:none}
+.ph-aura::after{width:90vw;height:44vh;left:35vw;bottom:-26vh;background:radial-gradient(closest-side,color-mix(in srgb,var(--warm) 42%,transparent),transparent);animation:none}
 .jv-listening .ph-aura,.jv-speaking .ph-aura{opacity:1}
 .jv-thinking .ph-aura{opacity:.85}
-.jv-thinking .ph-aura::before,.jv-thinking .ph-aura::after{animation-duration:2.4s}
+.jv-thinking .ph-aura::before,.jv-thinking .ph-aura::after{animation-duration:8s}
 @keyframes ph-drift{from{transform:translate3d(-7%,4%,0) scale(1)}to{transform:translate3d(9%,-7%,0) scale(1.12)}}
 .jv-look-humanoid .ph-aura{opacity:.35}
 .ph-top{display:flex;align-items:center;gap:8px;padding:8px 12px 8px 22px}
@@ -209,8 +209,8 @@ const CSS = `
 .jv-look-humanoid .ph-say{margin-bottom:0}
 .ph-state{margin:0 0 10px;font-size:14px;color:var(--muted)}
 .jv-listening .ph-state,.jv-speaking .ph-state{color:color-mix(in srgb,var(--acc) 45%,#fff)}
-.ph-head{margin:0;max-width:34ch;min-height:0;overflow-y:auto;overflow-wrap:anywhere;text-wrap:balance;font-weight:300;letter-spacing:-.02em;color:var(--text);scrollbar-width:none;animation:ph-up .5s var(--spring)}
-.ph-l{font-size:33px;line-height:1.16}.ph-m{font-size:23px;line-height:1.32;letter-spacing:-.01em}.ph-s{max-height:30dvh;font-size:18px;line-height:1.45;font-weight:400;letter-spacing:0;text-wrap:pretty}
+.ph-head{margin:0;max-width:34ch;min-height:0;overflow-y:auto;overflow-wrap:anywhere;text-wrap:wrap;font-weight:300;letter-spacing:-.02em;color:var(--text);scrollbar-width:none;animation:ph-up .5s var(--spring)}
+.ph-l{font-size:33px;line-height:1.16}.ph-m{font-size:23px;line-height:1.32;letter-spacing:-.01em}.ph-s{max-height:30dvh;font-size:18px;line-height:1.45;font-weight:400;letter-spacing:0;text-wrap:wrap}
 .ph-wait{background:linear-gradient(100deg,rgba(255,243,240,.62) 35%,#fff 50%,rgba(255,243,240,.62) 65%) 0/260% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:ph-shine 1.7s linear infinite}
 @keyframes ph-shine{from{background-position:130% 0}to{background-position:-30% 0}}
 @keyframes ph-up{from{opacity:0;transform:translateY(14px)}}
@@ -218,7 +218,7 @@ const CSS = `
 .ph-ideas{flex:none;display:flex;gap:8px;overflow-x:auto;padding:0 16px 14px;scrollbar-width:none;scroll-snap-type:x proximity;scroll-padding:16px}
 .ph-ideas button,.pv-asks button{flex:none;display:inline-flex;align-items:center;gap:8px;height:48px;padding:0 18px;border:1px solid var(--edge);border-radius:24px;background:var(--glass);color:var(--text);font:400 15px "Geist Variable",sans-serif;scroll-snap-align:start}
 .ph-dock{flex:none;display:flex;align-items:center;gap:4px;margin:0 14px 6px;padding:7px;border-radius:36px;background:var(--glass);backdrop-filter:blur(22px) saturate(1.5);box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 0 0 0 1px var(--edge),0 12px 40px rgba(0,0,0,.5)}
-.ph-dock::before{content:"";position:absolute;inset:-14px 6%;z-index:-1;border-radius:50px;background:linear-gradient(90deg,var(--acc),var(--warm),var(--acc)) 0/200% 100%;filter:blur(24px);opacity:.16;transition:opacity .5s;animation:ph-flow 5s linear infinite}
+.ph-dock::before{content:"";position:absolute;inset:-14px 6%;z-index:-1;border-radius:50px;background:linear-gradient(90deg,var(--acc),var(--warm),var(--acc)) 0/200% 100%;filter:blur(12px);opacity:.16;transition:opacity .5s;animation:none}
 .ph-dock-listening::before,.ph-dock-speaking::before{opacity:.45}
 .ph-dock-thinking::before{opacity:.5;animation-duration:1.4s}
 @keyframes ph-flow{to{background-position:200% 0}}
@@ -254,7 +254,7 @@ const CSS = `
 .ph-seeing .ph-core,.ph-seeing .ph-aura,.ph-seeing .ph-top{display:none}
 .ph-seeing{pointer-events:none;justify-content:flex-end}.ph-seeing>*{pointer-events:auto}
 .ph-seeing .ph-say{margin:0 14px 78px;padding:16px 20px;border-radius:26px;background:rgba(14,4,4,.78);text-align:left;align-items:flex-start}
-.ph-seeing .ph-head{max-width:none;font-size:18px;line-height:1.42;font-weight:400;letter-spacing:0;max-height:30dvh;text-wrap:pretty}
+.ph-seeing .ph-head{max-width:none;font-size:18px;line-height:1.42;font-weight:400;letter-spacing:0;max-height:30dvh;text-wrap:wrap}
 .ph-seeing .ph-note{margin:0;padding:0;background:none}
 .jv-phone .jv-drawer{width:100%;border:0;background:#0d0404;gap:22px;padding:max(env(safe-area-inset-top),36px) 20px max(env(safe-area-inset-bottom),28px)}
 .jv-phone .jv-drawer h2{font:400 28px/1 "Geist Variable",sans-serif;letter-spacing:-.02em;text-transform:none;color:var(--text)}

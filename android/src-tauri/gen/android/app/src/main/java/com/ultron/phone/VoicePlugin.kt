@@ -38,6 +38,7 @@ class ListenArgs {
 class SpeakArgs {
     var text: String = ""
     var lang: String = "en-US"
+    var rate: Float = 1.0f
 }
 
 @InvokeArg
@@ -147,6 +148,7 @@ class VoicePlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         t.language = Locale.forLanguageTag(args.lang)
+        t.setSpeechRate(args.rate.coerceIn(0.7f, 1.5f))
         val id = UUID.randomUUID().toString()
         speaking[id] = invoke
         t.speak(args.text, TextToSpeech.QUEUE_ADD, null, id)

@@ -154,8 +154,8 @@ export async function listenOnce(lang: string): Promise<string> {
   return r?.text ?? '';
 }
 
-export async function speakNative(text: string, lang: string): Promise<void> {
-  await invoke('plugin:ultronvoice|speak', { text, lang });
+export async function speakNative(text: string, lang: string, rate = 1): Promise<void> {
+  await invoke('plugin:ultronvoice|speak', { text, lang, rate });
 }
 
 export function stopNative(): void {
@@ -184,11 +184,17 @@ export type Cam = 'back' | 'front' | 'both';
 /** "open the front camera", "use both cameras", "flip the camera", "exit vision": which one, or null. */
 export function cameraCommand(said: string, now: Cam): Cam | 'on' | 'off' | null {
   const s = said
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z ]/g, ' ')
     .replace(/\b(ultron|please|the|my|to|mode|now)\b/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+  const fr = s.replace(/\b(la|le|les|ma|mon|s il te plait)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/^(ferme|arrete|coupe|desactive) (vision|camera)$/.test(fr)) return 'off';
+  if (/^(change|inverse|bascule) camera$/.test(fr)) return now === 'back' ? 'front' : 'back';
+  if (/^(ouvre|active|allume) (vision|camera)$/.test(fr)) return 'on';
+  if (/^(?:(?:ouvre|active|utilise|affiche) )?camera (avant|arriere|double)$/.test(fr)) return fr.endsWith('avant') ? 'front' : fr.endsWith('double') ? 'both' : 'back';
   if (/^(exit|close|stop|end|turn off) (vision|cameras?)$/.test(s)) return 'off';
   if (/^(flip|switch|change) cameras?$/.test(s)) return now === 'back' ? 'front' : 'back';
   const m = s.match(/^(?:(?:open|start|turn on|switch|use|show) )?(back|rear|front|selfie|both|dual) cameras?$/);

@@ -10,12 +10,12 @@ import { visionFrame } from './VisionMode';
  */
 type Side = 'back' | 'front';
 const ASKS: [string, string][] = [
-  ['What is this?', 'What is this?'],
-  ['Translate', 'Translate the text you see into my language, and say which language it was.'],
+  ['Qu’est-ce que c’est ?', 'Qu’est-ce que c’est ?'],
+  ['Traduire', 'Traduis le texte en français et indique la langue originale.'],
   ['Calories', 'Estimate the calories in this food, item by item, with a total.'],
-  ['Fix my plant', 'Look at this plant. Which pest, disease or problem do you see, and how do I fix it?'],
+  ['Soigner ma plante', 'Observe cette plante. Quel problème remarques-tu et comment y remédier ?'],
 ];
-const BOTH_FAILED = 'This phone can’t run both cameras at once, so I’m using the back one.';
+const BOTH_FAILED = 'Ce téléphone ne peut pas utiliser les deux caméras en même temps. J’utilise la caméra arrière.';
 
 const halt = (s: MediaStream) => s.getTracks().forEach((t) => t.stop());
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -66,7 +66,7 @@ function snapshot(shots: [Side, HTMLVideoElement][]): string | null {
       g.fillStyle = '#000';
       g.fillRect(x, 0, 200, 40);
       g.fillStyle = '#fff';
-      g.fillText(side === 'back' ? 'Back camera' : 'Front camera', x + 10, 29);
+      g.fillText(side === 'back' ? 'Caméra arrière' : 'Caméra avant', x + 10, 29);
     }
     x += w[i];
   });
@@ -123,10 +123,10 @@ export function PhoneVision({ cam, onCam, onExit, onAsk }: { cam: Cam; onCam: (c
         const name = (e as Error).name;
         setNote(
           name === 'NotAllowedError'
-            ? 'Ultron needs the camera. Allow it in Android Settings, Apps, Ultron, Permissions.'
+            ? 'Autorise la caméra dans Paramètres Android, Applications, Ultron, Autorisations.'
             : name === 'OverconstrainedError' || name === 'NotFoundError'
               ? `This phone has no ${cam === 'front' ? 'front' : 'back'} camera.`
-              : 'The camera didn’t start. Close other camera apps and try again.',
+              : 'La caméra n’a pas démarré. Ferme les autres applications photo et réessaie.',
         );
       }
     })();
@@ -160,7 +160,7 @@ export function PhoneVision({ cam, onCam, onExit, onAsk }: { cam: Cam; onCam: (c
   const cls = (s: Side) => `pv-cam pv-${s} ${cam === 'both' ? (big === s ? '' : 'pv-small') : cam === s ? '' : 'pv-off'}`;
 
   return (
-    <div className="pv" role="region" aria-label="Camera">
+    <div className="pv" role="region" aria-label="Caméra">
       <style>{CAM_CSS}</style>
       {(['back', 'front'] as const).map((s) => (
         <video
@@ -175,8 +175,8 @@ export function PhoneVision({ cam, onCam, onExit, onAsk }: { cam: Cam; onCam: (c
       ))}
       <div className="pv-frame" aria-hidden><i /><i /><i /><i /></div>
       <header className="pv-top">
-        <button className="ph-ico" onClick={onExit} aria-label="Close the camera"><X size={24} /></button>
-        <div className="ph-tabs" role="group" aria-label="Which camera">
+        <button className="ph-ico" onClick={onExit} aria-label="Fermer la caméra"><X size={24} /></button>
+        <div className="ph-tabs" role="group" aria-label="Choisir la caméra">
           {(['back', 'front', 'both'] as const).map((c) => (
             <button key={c} aria-pressed={cam === c} onClick={() => pick(c)}>{{ back: 'Back', front: 'Front', both: 'Both' }[c]}</button>
           ))}
